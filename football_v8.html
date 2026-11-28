@@ -3743,7 +3743,8 @@
         }
         controlledDefIndex = preferredDefIndex < defenders.length ? preferredDefIndex : 5;
         // CPU defenders get quicker with the skill level (user on offense in 1P)
-        if (cpuDefense()) for (const e of defenders) { e.spd *= skillMul(); e.acc *= skillMul(); }
+        // Higher CPU skill: quicker reactions, only a touch more top speed (so runners can still get around the edge)
+        if (cpuDefense()) for (const e of defenders) { e.spd *= 1 + (skillMul() - 1) * 0.35; e.acc *= skillMul(); }
     }
 
     function setupPreSnap() {
@@ -4032,7 +4033,7 @@
         // The matchup: blocker vs. defender ratings stretch or shorten the rep
         if (mode === 'PASS' || mode === 'RUN') frames *= clamp(1 + ((blk.rf || 0) - (def.rf || 0)) * 0.22, 0.55, 1.6);
         // CPU defenders shed blocks a little faster on higher skill levels
-        if (gameMode === '1P' && !isDefense) frames /= skillMul();
+        if (gameMode === '1P' && !isDefense && mode === 'PASS') frames /= skillMul(); // (pass rush only)
         def.shed = Math.round(frames);
         blk.blockMode = mode;
         fx('pads');
@@ -4260,7 +4261,23 @@
         if (has) c.auto = false;
         if (!has && c.auto) { aiCarrier(c); return; }
         const mul = (c === qb && !hasCrossedLOS && !isReturn) ? 0.95 : 1;
-        if (has) accelTo(c, inp.mx * c.spd * mul, inp.my * c.spd * mul);
+        if (has) {
+            let mx = inp.mx;
+            let my = inp.my;
+            // Lane assist: pushing upfield, the runner's vision finds the crease next to where you're steering.
+            // A hard cut sideways (or backward) is yours alone.
+            const mag = Math.hypot(mx, my);
+            const qbPocket = c === qb && !hasCrossedLOS && !isReturn;
+            if (!qbPocket && my > 0.3 && Math.abs(mx) < 0.85 && mag > 0) {
+                const lane = aiRunDir(c, { x: mx / mag, y: my / mag });
+                const ax = mx / mag * 0.4 + lane.dx * 0.6;
+                const ay = my / mag * 0.4 + lane.dy * 0.6;
+                const al = Math.hypot(ax, ay) || 1;
+                mx = ax / al * mag;
+                my = ay / al * mag;
+            }
+            accelTo(c, mx * c.spd * mul, my * c.spd * mul);
+        }
         else if (c === qb && !hasCrossedLOS && !isReturn) qbAutoDrop(c);
         else accelTo(c, 0, 0);
     }
@@ -5242,7 +5259,7 @@
 
             let p = 0.91;
             p -= 0.08 * clamp(speedOf(c) / c.spd, 0, 1);
-            if (c.elusive > 0) p -= cpuDefense() ? 0.2 : 0.3;
+            if (c.elusive > 0) p -= 0.3;
             if (d.eng) p = 0.14;                       // Arm tackle while engaged with a blocker
             if (isOL(c) || c.pos === 'QB' && !hasCrossedLOS && !c.scramble) p += 0.08;
             let help = 0;
@@ -5252,9 +5269,10 @@
             // Open field, one on one, past the line: the hardest tackle in football
             if (help === 0 && !d.eng && c.y > lineOfScrimmage + 2.5 && !isReturn) p -= 0.07;
             if (mine) p += 0.07;
+            if (cpuDefense() && !c.auto && c !== qb) p -= 0.04;  // You steering the runner: a little extra make-you-miss
             if (d.dive > 0) { p -= 0.08; d.dive = 0; } // A dive either wraps him up or ends on the turf
             if (gameMode === '1P') {
-                if (!isDefense) p += (skillMul() - 1) * 1.4; // CPU defenders
+                if (!isDefense) p += (skillMul() - 1) * 0.6; // CPU defenders
                 else p -= (skillMul() - 1) * 1.0;            // CPU ball carrier
             }
             p = clamp(p, 0.3, 0.97);
