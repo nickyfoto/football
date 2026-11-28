@@ -98,7 +98,7 @@
             min-width: 92px;
             position: relative;
         }
-        .sb-logo { width: 28px; height: 28px; flex: none; filter: drop-shadow(0 1px 1px rgba(0,0,0,0.6)); }
+        .sb-logo { width: 44px; height: 44px; margin: -6px 0; flex: none; filter: drop-shadow(0 1px 1px rgba(0,0,0,0.6)); }
         .badge-img { display: block; margin: 0 auto 2px; }
         .card-logo { width: 64px; height: 64px; margin-bottom: 4px; }
         @media (max-width: 640px) { .card-logo { width: 46px; height: 46px; } }
@@ -264,6 +264,7 @@
         @media (max-width: 560px) {
             .top-row { flex-wrap: wrap; padding: 6px 6px 0; gap: 4px; }
             .sb-team { min-width: 0; padding: 3px 6px 5px; gap: 4px; }
+            .sb-logo { width: 32px; height: 32px; margin: -4px 0; }
             .sb-cell { padding: 2px 6px; }
             .sb-dd { min-width: 0; }
             .sb-pc { min-width: 30px; }
@@ -8786,8 +8787,8 @@
         const aT = sideTeam(other(homeSlot));
         const slotScore = (slot) => String(Number(slot === 'HOME' ? h.sh : h.sa) || 0);
         const slotTOs = (slot) => (slot === 'HOME' ? h.toH : h.toA);
-        if (hudCache.hl !== hT.abbr) { hudCache.hl = hT.abbr; $('sb-home-logo').src = badgeURL(hT, 56); }
-        if (hudCache.al !== aT.abbr) { hudCache.al = aT.abbr; $('sb-away-logo').src = badgeURL(aT, 56); }
+        if (hudCache.hl !== hT.abbr) { hudCache.hl = hT.abbr; $('sb-home-logo').src = badgeURL(hT, 96); }
+        if (hudCache.al !== aT.abbr) { hudCache.al = aT.abbr; $('sb-away-logo').src = badgeURL(aT, 96); }
         setText($('sb-home-abbr'), 'ha', hT.abbr);
         setText($('sb-away-abbr'), 'aa', aT.abbr);
         setStyle($('sb-home'), 'hb', 'background', `linear-gradient(90deg, ${hT.p}, ${hT.p}cc)`);
