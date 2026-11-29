@@ -1988,7 +1988,7 @@
         { id: 'POWER',  name: 'POWER',        desc: 'Off tackle to the left, lead blocks', type: 'RUN', form: 'PISTOL',
           routes: ['BLOCK', 'BLOCK', 'BLOCK', 'BLOCK', null], rbPath: [[0.7, -4.0], [2.4, 0.5], [2.9, 6], [2.9, 30]], side: -1 },
         { id: 'DRAW',   name: 'HB DRAW',      desc: 'Show pass, hand off late',       type: 'RUN',  form: 'GUN', drop: 1,
-          routes: ['GO', 'BLOCK', 'GO', 'SEAM', null], rbPath: [[1.5, -5.2], [0.6, -5.8], [0.9, 0.5], [0.9, 6], [0.9, 30]], handoffAt: 50, rbWait: 30 },
+          routes: ['GO', 'BLOCK', 'GO', 'SEAM', null], rbPath: [[1.5, -5.2], [0.6, -5.4], [0.9, 0.5], [0.9, 6], [0.9, 30]], handoffAt: 40, rbWait: 24, draw: true },
         { id: 'SLANTS', name: 'QUICK SLANTS', desc: 'Fast 3-step timing throws',      type: 'PASS', form: 'GUN', drop: 1.5,
           routes: ['SLANT', 'STICK', 'SLANT', 'OUT', 'SWING'] },
         { id: 'CURLS',  name: 'CURL FLATS',   desc: 'Sit in the zone holes at 10',     type: 'PASS', form: 'GUN', drop: 2.5,
@@ -2056,6 +2056,62 @@
         { id: 'GOAL',  name: 'GOAL LINE',    desc: 'Heavy front, man everywhere' }
     ];
     // Keyboard shortcuts for the play-call cards, in order (skipping keys the game already uses)
+    // =====================================================================================
+    //  MATCHUPS: every play has a counter. Offensive plays fall into families; each defensive call is strong
+    //  against some families and weak against others (+1 = the perfect call, -1 = exactly the wrong one).
+    //  A good guess means more penetration and tackles for loss, sacks and tight windows; a bad one, the reverse.
+    // =====================================================================================
+    const PLAY_CAT = {
+        IZ: 'in', POWER: 'in', COUNTER: 'in', DIVE: 'in', TOSS: 'out', OZ: 'out', DRAW: 'draw', SNEAK: 'sneak', QBDRAW: 'qbrun',
+        SLANTS: 'quick', MESH: 'quick', STICK: 'quick', SHALLOW: 'quick', QUICKOUT: 'quick',
+        CURLS: 'mid', SMASH: 'mid', YCROSS: 'mid', LEVELS: 'mid', FLOOD: 'mid',
+        VERTS: 'deep', DAGGER: 'deep', WHEEL: 'deep', PA: 'pa', BOOT: 'pa', SCREEN: 'screen', BUBBLE: 'screen'
+    };
+    const CAT_LABEL = { in: 'INSIDE RUNS', out: 'OUTSIDE RUNS', draw: 'DRAWS', sneak: 'SNEAKS', qbrun: 'QB RUNS', quick: 'QUICK PASSES',
+        mid: 'INTERMEDIATE PASSES', deep: 'DEEP SHOTS', pa: 'PLAY-ACTION', screen: 'SCREENS' };
+    //               in    out   draw  sneak qbrun quick  mid   deep   pa   screen
+    const MATCH_ROWS = {
+        C1:      [0.2, 0.1, 0.0, 0.0, -0.5, 0.3, 0.0, -0.2, -0.2, -0.2],
+        C2:      [-0.3, -0.4, -0.5, -0.3, -0.2, -0.2, 0.2, 0.6, 0.3, 0.2],
+        C3:      [0.1, 0.1, 0.0, 0.0, 0.0, -0.3, 0.2, 0.3, 0.0, 0.0],
+        C4:      [0.3, -0.2, -0.4, 0.0, 0.0, -0.5, 0.1, 0.7, -0.3, -0.1],
+        FIRE:    [0.3, -0.2, -0.6, 0.2, -0.3, -0.5, 0.4, 0.4, 0.3, -0.8],
+        BLITZ:   [0.4, -0.1, 0.4, 0.3, -0.4, -0.7, 0.5, 0.6, 0.4, -1.0],
+        SPY:     [-0.2, -0.2, 0.2, 0.0, 0.9, 0.0, 0.1, -0.1, 0.0, 0.2],
+        RUN:     [0.9, 0.6, 0.5, 0.6, 0.5, -0.2, -0.5, -0.7, -0.9, -0.2],
+        C0:      [0.5, 0.2, 0.4, 0.4, -0.6, -0.8, 0.6, -0.4, 0.3, -1.0],
+        C2M:     [-0.4, -0.3, -0.4, -0.4, -0.6, 0.7, 0.5, 0.4, 0.1, 0.3],
+        C6:      [0.0, -0.2, -0.3, 0.0, 0.0, -0.2, 0.3, 0.5, 0.1, 0.0],
+        ROBBER:  [0.3, 0.0, 0.1, 0.1, 0.0, 0.2, 0.7, -0.4, -0.3, 0.0],
+        CBLITZ:  [0.3, 0.4, -0.2, 0.2, -0.3, -0.6, 0.3, 0.2, 0.2, -0.7],
+        SBLITZ:  [0.5, 0.1, 0.2, 0.3, -0.3, -0.5, 0.3, -0.3, 0.3, -0.6],
+        PREVENT: [-0.8, -0.6, -0.9, -0.8, -0.6, -0.6, 0.1, 1.0, 0.6, -0.5],
+        GOAL:    [1.0, 0.3, 0.6, 0.8, 0.5, 0.0, -0.3, -0.8, -0.6, -0.2]
+    };
+    const CAT_ORDER = ['in', 'out', 'draw', 'sneak', 'qbrun', 'quick', 'mid', 'deep', 'pa', 'screen'];
+    function matchupOf(offId, defId) {
+        const row = MATCH_ROWS[defId];
+        const c = CAT_ORDER.indexOf(PLAY_CAT[offId]);
+        return row && c >= 0 ? row[c] : 0;
+    }
+    // Card hints: what an offensive play beats, and what a defensive call stops / gives up
+    function beatsText(offId) {
+        const list = DEFENSIVE_PLAYS.filter(d => d.id !== 'PREVENT' && d.id !== 'GOAL').map(d => [d, matchupOf(offId, d.id)]).filter(x => x[1] <= -0.3).sort((a, b) => a[1] - b[1]).slice(0, 2);
+        return list.length ? 'BEATS ' + list.map(x => x[0].id).join(', ') : '';
+    }
+    function stopsText(defId) {
+        const row = MATCH_ROWS[defId];
+        if (!row) return '';
+        const best = CAT_ORDER.map((c, i) => [c, row[i]]).sort((a, b) => b[1] - a[1])[0];
+        return 'STOPS ' + CAT_LABEL[best[0]];
+    }
+    function weakText(defId) {
+        const row = MATCH_ROWS[defId];
+        if (!row) return '';
+        const worst = CAT_ORDER.map((c, i) => [c, row[i]]).sort((a, b) => a[1] - b[1]).slice(0, 2);
+        return 'WEAK VS ' + worst.map(x => CAT_LABEL[x[0]]).join(', ');
+    }
+
     const PLAY_KEYS = '1234567890RYUIOPGHJKLZVBNM';
 
     // --- FIELD & PHYSICS CONSTANTS ---
@@ -2983,7 +3039,9 @@
         if (!player) return { x: ball.x, y: ball.y };
         const d = dist(e, player);
         const t = clamp(d / Math.max(0.05, e.spd) * 0.65, 0, 45);
-        return { x: player.x + player.vx * t, y: player.y + player.vy * t };
+        // A bad pursuit angle on a run: overruns the ball by a couple of yards until he's right on top of it
+        const err = e.angErr && player !== qb && !isReturn ? e.angErr * clamp((d - 2) / 6, 0, 1) : 0;
+        return { x: player.x + player.vx * t + err, y: player.y + player.vy * t };
     }
 
     // =====================================================================================
@@ -3442,11 +3500,11 @@
         playcallGrid.className = `grid gap-1.5 playbook-grid ${onDefScreen ? 'grid-cols-3 md:grid-cols-8' : 'grid-cols-3 md:grid-cols-7'}`;
         playcallGrid.innerHTML = '';
         const sel = plays.find(p => p.id === current);
-        playcallTitle.innerText += sel ? ` • ${sel.name}: ${sel.desc}` : '';
+        playcallTitle.innerText += sel ? ` • ${sel.name}: ${sel.desc}${onDefScreen ? ` • ${stopsText(sel.id)} • ${weakText(sel.id)}` : (beatsText(sel.id) ? ` • ${beatsText(sel.id)}` : '')}` : '';
         plays.forEach((play, i) => {
             const btn = document.createElement('div');
             btn.className = `play-card compact${play.id === current ? ' active' : ''}`;
-            btn.title = play.desc;
+            btn.title = `${play.desc}${onDefScreen ? ` • ${stopsText(play.id)} • ${weakText(play.id)}` : (beatsText(play.id) ? ` • ${beatsText(play.id)}` : '')}`;
             const keyEl = document.createElement('span');
             keyEl.className = 'play-key';
             keyEl.innerText = PLAY_KEYS[i] || '';
@@ -3456,6 +3514,8 @@
             const tagEl = document.createElement('div');
             tagEl.className = 'text-[9px] text-slate-400 leading-tight';
             tagEl.innerText = play.type || (['BLITZ', 'FIRE', 'C0', 'CBLITZ', 'SBLITZ'].includes(play.id) ? 'PRESSURE' : (['RUN', 'GOAL'].includes(play.id) ? 'RUN D' : 'COVERAGE'));
+            const hint = onDefScreen ? stopsText(play.id).replace('STOPS ', '▲ ') : beatsText(play.id).replace('BEATS ', '▲ ');
+            if (hint) tagEl.innerText += ` ${hint}`;
             btn.appendChild(keyEl);
             btn.appendChild(nameEl);
             btn.appendChild(tagEl);
@@ -3574,6 +3634,18 @@
         const qbInfo = sideTeam(possession).roster.qb;
         if (qbInfo && clamp(((SPEED_OVERRIDE[qbInfo.nm] || 8.5) - 7.8) / 1.8, 0, 1) > 0.55) mul({ SPY: 3 }); // Mobile QB: spy him
         if ((t.qbRun || 0) >= 2) mul({ SPY: 1 + Math.min(4, t.qbRun * 0.8), C1: 1.3, BLITZ: 0.7 });      // He keeps running: put a spy on him
+        // Counter what they've been calling: weight each call by how well it matches their play-family mix
+        const cats = t.cats || {};
+        const nc = Object.values(cats).reduce((a, b) => a + b, 0);
+        if (nc >= 6) {
+            for (const k in w) {
+                const row = MATCH_ROWS[k];
+                if (!row) continue;
+                let exp = 0;
+                CAT_ORDER.forEach((c, i) => { exp += ((cats[c] || 0) / nc) * row[i]; });
+                w[k] *= clamp(1 + 0.9 * exp, 0.4, 1.9);
+            }
+        }
         let total = 0;
         for (const k in w) total += w[k];
         let r = Math.random() * total;
@@ -3588,8 +3660,14 @@
         if (qbRan) t.qbRun = (t.qbRun || 0) + (gain >= 4 ? 1 : 0.5); // The quarterback keeps taking off
         if (type === 'run') { t.run++; t.runYds += gain; } else t.pass++;
         if (air >= 20 && gain >= 20) t.deep++;
+        // Which families of plays they call (inside runs, screens, deep shots...)
+        const cat = selectedOffPlay && PLAY_CAT[selectedOffPlay.id];
+        if (cat) { t.cats = t.cats || {}; t.cats[cat] = (t.cats[cat] || 0) + 1; }
         // Old habits fade: weight recent plays more
-        if (t.pass + t.run > 24) { t.pass *= 0.9; t.run *= 0.9; t.runYds *= 0.9; t.deep *= 0.9; t.qbRun = (t.qbRun || 0) * 0.9; }
+        if (t.pass + t.run > 24) {
+            t.pass *= 0.9; t.run *= 0.9; t.runYds *= 0.9; t.deep *= 0.9; t.qbRun = (t.qbRun || 0) * 0.9;
+            for (const k in (t.cats || {})) t.cats[k] *= 0.9;
+        }
     }
 
     // Pre-snap adjustments. Offense: hot routes (A/S/D/W/E cycles a receiver's route on a pass play).
@@ -3940,7 +4018,8 @@
         fx('hike');
         playFrame = 0;
         hasCrossedLOS = false;
-        playLog = { type: selectedOffPlay.type === 'RUN' ? 'run' : 'pass', los: lineOfScrimmage, passer: qb };
+        // m: how well the defensive call matches this play (+1 the perfect counter, -1 exactly wrong)
+        playLog = { type: selectedOffPlay.type === 'RUN' ? 'run' : 'pass', los: lineOfScrimmage, passer: qb, m: matchupOf(selectedOffPlay.id, selectedDefPlay.id) };
         stats[possession].plays++;
         snapCount++;
         onField = offense.concat(defenders).filter(e => e.pk);
@@ -3966,7 +4045,7 @@
         const bx = ballSpotX;
         const L = lineOfScrimmage;
         for (const e of offense) {
-            if (isOL(e)) e.role = play.type === 'RUN' ? 'OL_RUN' : 'OL_PASS';
+            if (isOL(e)) e.role = play.type === 'RUN' && !play.draw ? 'OL_RUN' : 'OL_PASS'; // A draw sells pass protection first
         }
         qb.role = 'QB';
         qb.dropY = qb.y - (play.drop || 0);
@@ -4077,17 +4156,20 @@
         const rusher = isOL(blk) && (def.pos === 'LDE' || def.pos === 'RDE');
         let frames;
         const lineman = ['LDE', 'RDE', 'DT', 'NT'].includes(def.pos);
+        const mu = (playLog && playLog.m) || 0;
         if (mode === 'PASS') {
             if (!isOL(blk)) frames = rand(35, 85);                          // Backs and tight ends chipping
             else if (!lineman) frames = rand(40, 115);                      // Blitzing linebackers / DBs are slippery
             else frames = rand(rusher ? 40 : 50, rusher ? 140 : 155);       // Edge and interior rushers both win
+            frames *= clamp(1 - 0.2 * mu, 0.75, 1.3);                       // The right call (a blitz into a dropback) gets home sooner
         }
         else if (mode === 'CONVOY') frames = rand(30, 80);
         else if (isOL(blk)) {
             const r = Math.random();
-            const stuff = lineman ? (selectedDefPlay.id === 'RUN' ? 0.18 : 0.13) : 0.03;
+            // Penetration depends on the call: a run blitz into an inside run lives in the backfield; into a draw it's out of position
+            const stuff = lineman ? clamp(0.13 * (1 + 0.85 * mu), 0.03, 0.26) : clamp(0.03 * (1 + mu), 0, 0.07);
             if (r < stuff) { frames = rand(6, 18); def.pen = true; }                               // Penetration: blown block, play's dead in the backfield
-            else if (r < stuff + (selectedDefPlay.id === 'RUN' ? 0.24 : 0.14)) frames = rand(30, 60); // Wins the rep a beat later
+            else if (r < stuff + clamp(0.16 * (1 + 0.7 * mu), 0.04, 0.3)) frames = rand(30, 60);   // Wins the rep a beat later
             else frames = rand(100, 230);
         }
         else frames = rand(40, 110);
@@ -4757,7 +4839,8 @@
         gameState = 'PASS_IN_AIR';
         fx('throw');
         // Defenders read the throw after a short reaction time
-        for (const dd of defenders) dd.readAt = playFrame + Math.round(rand(4, 9));
+        const mu = (playLog && playLog.m) || 0;
+        for (const dd of defenders) dd.readAt = playFrame + Math.max(1, Math.round(rand(4, 9) - mu * 3)); // The right coverage breaks on it sooner
     }
 
     function resolvePass() {
@@ -4794,6 +4877,7 @@
             p += (r.rf || 0) * 0.03;                                            // Sure hands
             if (dd < tight) p += ((r.rf || 0) - (nearDef ? nearDef.rf || 0 : 0)) * 0.07; // Winning the 50-50 ball
             p += wxCatchAdj();                                                  // A slick ball, numb hands
+            p -= 0.05 * ((playLog && playLog.m) || 0);                          // The right coverage contests more throws
             p = clamp(p, 0.02, 0.985);
             if (r.down > 0) p = 0.05;
             if (Math.random() < p) { completePass(r); return; }
@@ -4876,6 +4960,7 @@
         if (msg === 'DROPPED!') text += ' (dropped)';
         pbp(possession, text + '.');
         if (msg === 'DROPPED!' && r) commentate('drop', { C: r.nm });
+        else if (r && playLog && playLog.m >= 0.6) commentate('good_call', { DEF: selectedDefPlay.name });
         showBigMessage(msg, '#fbbf24', () => {
             if (isTwoPointConversion) {
                 isTwoPointConversion = false;
@@ -5005,7 +5090,9 @@
         }
         if (!isReturn && play.type === 'RUN' && !play.qbRun && player === qb && ball.state === 'held') {
             const rbE = offense[6];
-            const meshReady = play.handoffAt ? playFrame >= play.handoffAt : (playFrame >= 12 && dist(rbE, qb) < 1.4);
+            let meshReady = play.handoffAt ? playFrame >= play.handoffAt : (playFrame >= 12 && dist(rbE, qb) < 1.4);
+            // Draw: a free rusher bearing down cuts the fake short; get it to the back now, behind the blitz
+            if (play.draw && !meshReady && playFrame >= 14 && nearestOpp(qb, defenders, (d) => !d.eng && d.role === 'RUSH').d < 3.5) meshReady = true;
             if (meshReady || playFrame > 70) doHandoff(rbE);
         }
 
@@ -5093,9 +5180,25 @@
         qb.role = 'IDLE';
         playLog.type = 'run';
         playLog.rusher = rbE;
+        if (selectedOffPlay.draw) {
+            for (const e of offense) if (isOL(e)) e.role = 'OL_RUN';                     // Now the line blocks for the run
+            // The back reads the blitz: an unblocked man sitting in his lane, and he bends it to the other side
+            const free = defenders.filter(d => !d.eng && d.down === 0 && d.y < lineOfScrimmage + 2 && d.y > rbE.y && Math.abs(d.x - rbE.x) < 3);
+            if (free.length && rbE.path) {
+                const sx = Math.sign(rbE.x - free[0].x) || 1;
+                rbE.path = rbE.path.map(([x, y]) => [clamp(x + sx * 3.2, 1.5, W - 1.5), y]);
+            }
+        }
         ball.state = 'held';
         for (const d of defenders) {
             d.readAt = playFrame + Math.round(['FILL', 'RUSH'].includes(d.role) ? rand(2, 5) : (d.role === 'DEEP' || d.role === 'MAN' ? rand(18, 32) : rand(12, 24)));
+            // The right call sees the run sooner; the wrong one (dropping into coverage, or blitzing past a draw) is late
+            const mu = (playLog && playLog.m) || 0;
+            d.readAt = Math.max(playFrame + 1, d.readAt + Math.round(mu > 0 ? -mu * 5 : -mu * 10));
+            // Deep defenders coming downhill sometimes take a bad angle (that's where the 15-yard runs come from)
+            d.angErr = ['CB', 'NCB', 'FS', 'SS'].includes(d.pos) && Math.random() < 0.35 ? gauss() * 0.9 : 0;
+            // A draw: blitzers who rushed past the handoff are fooled for a moment before they turn and chase
+            if (selectedOffPlay.id === 'DRAW' && d.role === 'RUSH' && d.y < lineOfScrimmage - 2) d.readAt += 18;
             // Linebackers guess wrong sometimes: a false step, caught in the wash, flowing with the line
             if (['WLB', 'MLB', 'SLB'].includes(d.pos) && Math.random() < 0.2) d.readAt += Math.round(rand(8, 20));
         }
@@ -5349,6 +5452,7 @@
                 && speedOf(c) > c.spd * 0.7) p -= 0.08;
             // A back met at or behind the line, before he's built up speed, goes down (stuffs)
             if (designedRun() && c.y < lineOfScrimmage + 1) p += 0.12;
+            if (!isReturn && playLog && playLog.type === 'run') p += 0.04 * (playLog.m || 0); // Gap fits that match the play
             // Open field, one on one, past the line: the hardest tackle in football
             if (help === 0 && !d.eng && c.y > lineOfScrimmage + 2.5 && !isReturn) p -= 0.07;
             if (mine) p += 0.07;
@@ -5390,6 +5494,8 @@
         // Sometimes a back drags the tackler for extra yards before help arrives
         if (!isReturn && c.y > lineOfScrimmage && Math.random() < (help === 0 ? 0.1 : 0)) yac += downhill * rand(1, 3) * power;
         const sack = c === qb && !hasCrossedLOS && !isReturn;
+        // Met in the backfield by a man coming the other way: he goes down where he's hit (a tackle for loss)
+        if (!isReturn && c.y < lineOfScrimmage + 0.3 && tackler && (tackler.vy < 0.02 || tackler.y > c.y)) yac *= c.y < lineOfScrimmage - 0.5 ? 0.2 : 0.65;
         if (!sack) c.y += yac;
         if (!isReturn && !isTwoPointConversion && playLog && Math.random() < 0.005) playLog.looseBall = true; // Did it come out before the knee hit?
         if (penaltiesOn() && !playFlag) {
@@ -6218,6 +6324,8 @@
         else if (!caught && gain >= 15) commentate('big_run', { C: c.nm, G: gain });
         else if (!caught && gain <= -1 && tackler && playLog && playLog.type === 'run') commentate('stuff', { C: c.nm, D: tackler.nm });
         else if (prePlay && prePlay.down === 3 && big === 'FIRST DOWN!') commentate('third');
+        else if (playLog && playLog.m >= 0.6 && gain <= 1) commentate('good_call', { DEF: selectedDefPlay.name });
+        else if (playLog && playLog.m <= -0.6 && gain >= 8) commentate('bad_call', { DEF: selectedDefPlay.name, G: gain });
         if (gain >= 25) markReplay();
         showBigMessage(big, color, () => afterPlay(() => checkFourthDownOrNextPlay()), 1150, gain !== 0 ? `${gain > 0 ? '+' : ''}${gain} YDS` : 'NO GAIN');
     }
@@ -7001,7 +7109,9 @@
         fg_miss: ['{C} misses from {G}. That one hurts.', 'No good from {G}. Points left on the field.'],
         third: ['Moves the chains on third down.', 'Clutch conversion on third down.', 'Big third-down conversion there.'],
         drop: ['Dropped! {C} had it in his hands.', 'That should have been caught by {C}.'],
-        downs: ['Stopped on fourth down! What a stand by the defense.', 'They gambled and lost. Turnover on downs.']
+        downs: ['Stopped on fourth down! What a stand by the defense.', 'They gambled and lost. Turnover on downs.'],
+        good_call: ['{DEF} was the perfect call against that.', 'The defense was waiting for it: {DEF}.', 'Great call. {DEF} took that play away.'],
+        bad_call: ['Wrong call: {DEF} left the door open for {G}.', '{DEF} guessed wrong, and the offense makes them pay with {G}.']
     };
     function commentate(kind, o = {}) {
         const list = CALLS[kind];
