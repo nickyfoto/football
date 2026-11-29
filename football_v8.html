@@ -3643,7 +3643,7 @@
                 if (!row) continue;
                 let exp = 0;
                 CAT_ORDER.forEach((c, i) => { exp += ((cats[c] || 0) / nc) * row[i]; });
-                w[k] *= clamp(1 + 0.9 * exp, 0.4, 1.9);
+                w[k] *= clamp(1 + 0.6 * exp, 0.5, 1.6);
             }
         }
         let total = 0;
@@ -4167,7 +4167,7 @@
         else if (isOL(blk)) {
             const r = Math.random();
             // Penetration depends on the call: a run blitz into an inside run lives in the backfield; into a draw it's out of position
-            const stuff = lineman ? clamp(0.13 * (1 + 0.85 * mu), 0.03, 0.26) : clamp(0.03 * (1 + mu), 0, 0.07);
+            const stuff = lineman ? clamp(0.11 * (1 + 0.6 * mu), 0.04, 0.19) : clamp(0.03 * (1 + mu), 0, 0.07);
             if (r < stuff) { frames = rand(6, 18); def.pen = true; }                               // Penetration: blown block, play's dead in the backfield
             else if (r < stuff + clamp(0.16 * (1 + 0.7 * mu), 0.04, 0.3)) frames = rand(30, 60);   // Wins the rep a beat later
             else frames = rand(100, 230);
@@ -4412,7 +4412,17 @@
             // A hard cut sideways (or backward) is yours alone.
             const mag = Math.hypot(mx, my);
             const qbPocket = c === qb && !hasCrossedLOS && !isReturn;
-            if (!qbPocket && my > 0.3 && Math.abs(mx) < 0.85 && mag > 0) {
+            // Behind the line on a called run: follow the blocking (the play's path to the hole)
+            const pathPt = !qbPocket && c.path && c.pi < c.path.length && c.y < lineOfScrimmage + 1 ? c.path[c.pi] : null;
+            if (pathPt && my > 0.3 && Math.abs(mx) < 0.85 && mag > 0) {
+                if (Math.hypot(pathPt[0] - c.x, pathPt[1] - c.y) < 0.9) c.pi++;
+                const pd = Math.hypot(pathPt[0] - c.x, pathPt[1] - c.y) || 1;
+                const ax = mx / mag * 0.3 + (pathPt[0] - c.x) / pd * 0.7;
+                const ay = my / mag * 0.3 + (pathPt[1] - c.y) / pd * 0.7;
+                const al = Math.hypot(ax, ay) || 1;
+                mx = ax / al * mag;
+                my = ay / al * mag;
+            } else if (!qbPocket && my > 0.3 && Math.abs(mx) < 0.85 && mag > 0) {
                 const lane = aiRunDir(c, { x: mx / mag, y: my / mag });
                 const ax = mx / mag * 0.4 + lane.dx * 0.6;
                 const ay = my / mag * 0.4 + lane.dy * 0.6;
@@ -5197,6 +5207,7 @@
             d.readAt = Math.max(playFrame + 1, d.readAt + Math.round(mu > 0 ? -mu * 5 : -mu * 10));
             // Deep defenders coming downhill sometimes take a bad angle (that's where the 15-yard runs come from)
             d.angErr = ['CB', 'NCB', 'FS', 'SS'].includes(d.pos) && Math.random() < 0.35 ? gauss() * 0.9 : 0;
+            d.wasDeep = d.role === 'DEEP';                  // Safeties in the deep half keep their depth before they fit
             // A draw: blitzers who rushed past the handoff are fooled for a moment before they turn and chase
             if (selectedOffPlay.id === 'DRAW' && d.role === 'RUSH' && d.y < lineOfScrimmage - 2) d.readAt += 18;
             // Linebackers guess wrong sometimes: a false step, caught in the wash, flowing with the line
@@ -5385,8 +5396,13 @@
             default: {
                 // Chasing the ball carrier: good angles make up a little ground (no free breakaways)
                 const tgt = pursuitTarget(d);
+                // A deep safety on a run stays a few yards deeper than the back (the last line, not another man in the wash)
+                if (d.wasDeep && designedRun() && player.y < lineOfScrimmage + 7) tgt.y = Math.max(tgt.y, player.y + 4);
                 // ...but a man chasing from behind can't run down a back who has a step on him
-                seek(d, tgt.x, tgt.y, player && player !== qb ? (d.y > player.y - 0.5 || !designedRun() ? 1.05 : 0.97) : 1, 0.01);
+                let sp = player && player !== qb ? (d.y > player.y - 0.5 || !designedRun() ? 1.05 : (['CB', 'NCB', 'FS', 'SS'].includes(d.pos) ? 1.05 : 0.97)) : 1;
+                // A long run: the pursuit takes an angle and closes (most 10-yard runs end somewhere around 15, not in the end zone)
+                if (designedRun() && player.y > lineOfScrimmage + 10 && d.y < player.y + 1 && dist(d, player) < 7) sp = Math.max(sp, 1.3);
+                seek(d, tgt.x, tgt.y, sp, 0.01);
             }
         }
     }
@@ -5448,11 +5464,16 @@
             p += help * 0.11;
             p += (d.rf || 0) * 0.05 - runnerGrade(c) * 0.09; // Sure tacklers vs. backs who break them
             // Second level: a back through the hole at speed makes linebackers miss (where 10-20 yard runs come from)
-            if (designedRun() && ['WLB', 'MLB', 'SLB', 'SS'].includes(d.pos) && c.y > lineOfScrimmage + 2.5 && c.y < lineOfScrimmage + 10
-                && speedOf(c) > c.spd * 0.7) p -= 0.08;
+            if (designedRun() && ['WLB', 'MLB', 'SLB', 'SS'].includes(d.pos) && c.y > lineOfScrimmage + 1 && c.y < lineOfScrimmage + 10
+                && speedOf(c) > c.spd * 0.7) p -= 0.25;
+            // ...but once he's into the secondary, the last line of defense usually gets him down: 10-19 yard runs,
+            // not a parade of touchdowns
+            if (designedRun() && ['CB', 'NCB', 'FS', 'SS'].includes(d.pos) && c.y > lineOfScrimmage + 8 && c.y < lineOfScrimmage + 22) p += 0.07;
             // A back met at or behind the line, before he's built up speed, goes down (stuffs)
             if (designedRun() && c.y < lineOfScrimmage + 1) p += 0.12;
             if (!isReturn && playLog && playLog.type === 'run') p += 0.04 * (playLog.m || 0); // Gap fits that match the play
+            // Every tackle he's already broken costs momentum: the third and fourth men usually finish it
+            if (designedRun() && (playLog.broken || 0) >= 2) p += 0.08 * (playLog.broken - 1);
             // Open field, one on one, past the line: the hardest tackle in football
             if (help === 0 && !d.eng && c.y > lineOfScrimmage + 2.5 && !isReturn) p -= 0.07;
             if (mine) p += 0.07;
@@ -5473,7 +5494,7 @@
             c.vx *= 0.8;
             c.vy *= 0.8;
             // Bouncing off contact: a moment where the next man has a harder time wrapping him up
-            if (designedRun() && c.y > lineOfScrimmage + 1) c.bounce = 12;
+            if (designedRun() && c.y > lineOfScrimmage + 1 && !playLog.broken) c.bounce = 12;   // Only off the first one
             playLog.broken = (playLog.broken || 0) + 1;
             fx('pads');
         }
@@ -5493,6 +5514,8 @@
         let yac = downhill * rand(0.4, 2.6) * power * (help >= 2 ? 0.45 : (help === 1 ? 0.75 : 1)) * clamp(1 + runnerGrade(c) * 0.3, 0.6, 1.4);
         // Sometimes a back drags the tackler for extra yards before help arrives
         if (!isReturn && c.y > lineOfScrimmage && Math.random() < (help === 0 ? 0.1 : 0)) yac += downhill * rand(1, 3) * power;
+        // A back at full speed at the second level, one man on him: he falls forward a few more yards
+        if (designedRun() && help === 0 && c.y > lineOfScrimmage + 3 && c.y < lineOfScrimmage + 10 && Math.random() < 0.45) yac += downhill * rand(1, 3.5) * power;
         const sack = c === qb && !hasCrossedLOS && !isReturn;
         // Met in the backfield by a man coming the other way: he goes down where he's hit (a tackle for loss)
         if (!isReturn && c.y < lineOfScrimmage + 0.3 && tackler && (tackler.vy < 0.02 || tackler.y > c.y)) yac *= c.y < lineOfScrimmage - 0.5 ? 0.2 : 0.65;
