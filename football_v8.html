@@ -154,6 +154,10 @@
             min-height: 1.9em;
         }
         #pbp-ticker b { color: #facc15; font-weight: 700; }
+        #pbp-ticker .pbp-call { color: #7dd3fc; font-style: italic; }
+        #replay-badge { margin: 8px auto 0; width: fit-content; background: #dc2626; color: #fff; font-family: 'Oswald', sans-serif; font-weight: 700;
+            letter-spacing: 1px; padding: 4px 14px; border-radius: 4px; box-shadow: 0 2px 8px rgba(0,0,0,0.5); pointer-events: none; }
+        #replay-badge span { font-weight: 400; font-size: 0.75em; margin-left: 8px; opacity: 0.85; }
 
         .arcade-btn {
             background: linear-gradient(180deg, #ef4444 0%, #b91c1c 100%);
@@ -389,6 +393,7 @@
                 </div>
             </div>
             <div id="status-banner" class="hidden"></div>
+            <div id="replay-badge" class="hidden">▶ INSTANT REPLAY <span>[SPACE] SKIP</span></div>
         </div>
 
         <!-- Dynamic Action Controls -->
@@ -2753,6 +2758,7 @@
         const canPass = gameState === 'PLAYING' && qbCanThrow();
 
         if (a === 'primary') {
+            if (gameState === 'REPLAY') { endReplay(); return; }
             if (choiceKind) return;
             // In 1P the user also snaps for the CPU offense
             if (gameState === 'PRE_SNAP' && (onOffense || !online)) a = 'snap';
@@ -2989,6 +2995,8 @@
         if (online && !(net.role === 'host' && net.connected && lobbyTeams.HOME >= 0 && lobbyTeams.AWAY >= 0)) return;
         sfx.init();
         gameGen++;
+        replay = null;
+        resetReplay();
         if (!opts) seasonGame = null;
         // Season games use the franchise's rosters (after drafts and development); every other game the real 2026 ones
         if (seasonGame) applyFranchise(season); else restoreBaseRosters();
@@ -3062,6 +3070,8 @@
 
     function stopGame() {
         gameGen++;
+        replay = null;
+        resetReplay();
         gameState = 'MENU';
         hud.style.display = 'none';
         overlayMessage.classList.add('hidden');
@@ -3240,6 +3250,7 @@
     //  until the ball lands; kicks into the end zone are touchbacks to the 35)
     // =====================================================================================
     function setupKickoff(kickFrom = 65) {
+        resetReplay();
         lastPlay = null;
         gameState = 'ANIMATING';
         isReturn = true;
@@ -3897,6 +3908,7 @@
 
     function snapBall() {
         if (gameState !== 'PRE_SNAP') return;
+        resetReplay();
         lastPlay = null;
         updateReviewHud();
         const runoff = preSnapRunoff();
@@ -4840,6 +4852,8 @@
         flipPossessionLive();
         if (gameState === 'GAME_OVER') return;
         pbp(thrower, `${passerName} pass INTERCEPTED by ${def.nm} at the ${spotText(100 - def.y)}.`);
+        commentate('int', { QB: passerName, D: def.nm });
+        markReplay();
         startReturn(def, 'int');
         gameState = 'ANIMATING';
         showBigMessage('INTERCEPTED!', getOffenseTeam().p, () => { if (gameState === 'ANIMATING') gameState = 'PLAYING'; }, 900, `${def.nm} RETURNING IT!`);
@@ -4861,6 +4875,7 @@
         if (defender && msg === 'PASS BROKEN UP!') text += `, broken up by ${defender.nm}`;
         if (msg === 'DROPPED!') text += ' (dropped)';
         pbp(possession, text + '.');
+        if (msg === 'DROPPED!' && r) commentate('drop', { C: r.nm });
         showBigMessage(msg, '#fbbf24', () => {
             if (isTwoPointConversion) {
                 isTwoPointConversion = false;
@@ -4892,6 +4907,9 @@
                 return;
             case 'FIELD_GOAL_AIMING':
                 updateKickMeter();
+                return;
+            case 'REPLAY':
+                updateReplay();
                 return;
             case 'CHOICE':
             case 'MENU':
@@ -4949,6 +4967,7 @@
 
     function updatePlay() {
         playFrame++;
+        recordReplayFrame();
         checkLiveFouls();
         if (qb && !qb.scramble && player === qb && ball.state === 'held' && !hasCrossedLOS && !isReturn && humanOffense()
             && selectedOffPlay.type === 'PASS' && playFrame > 12
@@ -5419,6 +5438,8 @@
         }
         stats[possession].tos++;
         pbp(possession, `${c.nm} FUMBLES, forced by ${tackler.nm}. Recovered by ${getDefenseTeam().name}!`);
+        commentate('fumble', { D: tackler.nm, T: getDefenseTeam().name });
+        markReplay();
         const fumRv = (!isReturn && spot > 0.5) ? fumbleReview(c, spot) : null;
         showBigMessage('FUMBLE!', '#ef4444', () => {
             if (fumRv) { runBoothReview(fumRv, () => executeTurnover(Math.max(1, 100 - spot), `${getDefenseTeam().name} RECOVERS`)); return; }
@@ -6190,6 +6211,14 @@
         } else {
             down++;
         }
+        // The booth's call, and a replay of the long ones
+        const caught = playLog && playLog.receiver === c && playLog.caughtAt !== undefined;
+        if (sack) commentate('sack', { QB: c.nm, D: tackler ? tackler.nm : 'the defense' });
+        else if (caught && gain >= 20) commentate('big_pass', { QB: qb ? qb.nm : 'QB', C: c.nm, G: gain });
+        else if (!caught && gain >= 15) commentate('big_run', { C: c.nm, G: gain });
+        else if (!caught && gain <= -1 && tackler && playLog && playLog.type === 'run') commentate('stuff', { C: c.nm, D: tackler.nm });
+        else if (prePlay && prePlay.down === 3 && big === 'FIRST DOWN!') commentate('third');
+        if (gain >= 25) markReplay();
         showBigMessage(big, color, () => afterPlay(() => checkFourthDownOrNextPlay()), 1150, gain !== 0 ? `${gain > 0 ? '+' : ''}${gain} YDS` : 'NO GAIN');
     }
 
@@ -6223,6 +6252,7 @@
         // Stats for the scoring play
         if (isReturn) {
             pbp(side, `${c.nm} ${playLog ? playLog.kind : ''} return TOUCHDOWN!`);
+            commentate('td_return', { C: c.nm });
         } else {
             const gain = Math.round(100 - lineOfScrimmage);
             const L = leader(c, side);
@@ -6232,12 +6262,15 @@
                 const P = leader(qb, side);
                 if (P) { P.pass += gain; P.passTD++; }
                 pbp(side, `${qb ? qb.nm : 'QB'} ${gain}-yd TOUCHDOWN pass to ${c.nm}!`);
+                commentate(gain >= 30 ? 'td_pass_long' : 'td_pass', { QB: qb ? qb.nm : 'QB', C: c.nm, G: gain, T: offTeam.name });
             } else {
                 stats[side].rushYds += gain;
                 if (L) { L.rush += gain; L.rushAtt++; L.rushTD++; }
                 pbp(side, `${c.nm} ${gain}-yd TOUCHDOWN run!`);
+                commentate(gain >= 20 ? 'td_run_long' : 'td_run', { C: c.nm, G: gain, T: offTeam.name });
             }
         }
+        if (isReturn || Math.round(100 - lineOfScrimmage) >= 10) markReplay();   // Not every goal-line plunge
         const tdReview = isReturn ? null : touchdownReview(c, side);
         isReturn = false;
 
@@ -6321,6 +6354,7 @@
         if (down > 4) {
             fx('fail');
             pbp(possession, `Turnover on downs at the ${spotText(lineOfScrimmage)}.`);
+            commentate('downs');
             showBigMessage('TURNOVER ON DOWNS!', '#ef4444', () => executeTurnover(Math.max(1, 100 - lineOfScrimmage)), 1300);
             return;
         }
@@ -6601,6 +6635,7 @@
             scoreFor(side, isPAT ? 1 : 3);
             updateHUD();
             pbp(side, isPAT ? `${k.nm} extra point is GOOD.` : `${k.nm} ${r.distance}-yd field goal is GOOD.`);
+            if (!isPAT && r.distance >= 50) commentate('fg_long', { C: k.nm, G: r.distance });
             showBigMessage("IT'S GOOD!", '#34d399', () => {
                 if (otMaybeEnd()) return;
                 executeKickoff();
@@ -6610,6 +6645,7 @@
         fx('fail');
         const why = r.blocked ? 'BLOCKED' : r.miss;
         pbp(side, isPAT ? `${k.nm} extra point is NO GOOD (${why}).` : `${k.nm} ${r.distance}-yd field goal is NO GOOD (${why}).`);
+        if (!isPAT && !r.blocked) commentate('fg_miss', { C: k.nm, G: r.distance });
         showBigMessage(r.blocked ? 'KICK BLOCKED!' : `NO GOOD! ${why}`, '#ef4444', () => {
             if (isPAT) { executeKickoff(); return; }
             // Missed field goal: the other team takes over at the spot of the kick (or the 20)
@@ -6704,6 +6740,7 @@
 
     function executePunt() {
         if (gameState !== 'PUNT_AIMING') return;
+        resetReplay();
         gameState = 'PUNT_KICKED';
         playFrame = 0;
         clockAtSnap = gameClock;
@@ -6923,7 +6960,16 @@
         displayBigMessage(text, color, delay, subtitle);
         emit({ k: 'msg', text, color, delay, subtitle });
         const gen = gameGen;
-        setTimeout(() => { if (callback && gen === gameGen) callback(); }, gameMode === 'CPU' ? delay / simSpeed : delay);
+        // A big play's replay belongs to the message announcing it (the next one shown after the play)
+        const wantReplay = replayPending && !!callback;
+        replayPending = false;
+        const fire = () => {
+            if (gen !== gameGen) return;
+            if (deferIfReplaying(fire)) return;               // Wait for a replay in progress to finish
+            if (wantReplay) { startReplay(callback); return; }
+            if (callback) callback();
+        };
+        setTimeout(fire, gameMode === 'CPU' ? delay / simSpeed : delay);
     }
 
     function displayBigMessage(text, color, delay, subtitle) {
@@ -6933,6 +6979,112 @@
         overlayMessage.classList.remove('hidden');
         clearTimeout(msgHideTimer);
         msgHideTimer = setTimeout(() => overlayMessage.classList.add('hidden'), delay);
+    }
+
+    // =====================================================================================
+    //  BROADCAST: commentary lines on the play-by-play bar, and instant replays of big plays
+    // =====================================================================================
+    const pickOne = (a) => a[Math.floor(Math.random() * a.length)];
+    const CALLS = {
+        td_pass: ['{QB} drops it in the bucket: {C} with the touchdown!', 'Touchdown {T}! {QB} to {C}, what a throw.', '{C} hauls it in for six. That is a beauty.'],
+        td_pass_long: ['{QB} lets it fly... {C} is behind everybody. TOUCHDOWN!', '{G} yards to the house! {C} was wide open.', 'Home run! {QB} finds {C} for {G} and the score.'],
+        td_run: ['{C} punches it in!', '{C} finds the end zone. Touchdown {T}!', '{C} will not be denied. Six points.'],
+        td_run_long: ['{C} breaks into the clear... he is gone! {G}-yard touchdown!', 'Nobody is catching {C}! {G} yards for the score.'],
+        td_return: ['Return touchdown! {C} takes it all the way!', '{C} split the coverage and he is gone!'],
+        big_pass: ['{QB} hits {C} in stride for {G}!', 'Big chunk play: {C} picks up {G}.', '{C} makes a man miss, and that is a {G}-yard gain.'],
+        big_run: ['{C} bursts through the hole for {G}!', 'Daylight! {C} rips off {G} yards.', 'Great blocking up front, and {C} goes for {G}.'],
+        sack: ['{D} gets home! {QB} goes down.', 'Sacked! {D} beat his man clean.', '{QB} had nowhere to go: {D} with the sack.'],
+        stuff: ['Stuffed in the backfield! {D} blows it up.', '{D} meets {C} at the line. Nowhere to go.'],
+        int: ['Picked off! {D} jumps the route!', '{QB} never saw {D}. Interception!', 'Turnover! {D} with the pick.'],
+        fumble: ['The ball is out, and {T} recovers!', 'Fumble! {D} punches it loose.'],
+        fg_long: ['{C} drills it from {G}! What a leg.', 'From {G} yards out... it is GOOD!'],
+        fg_miss: ['{C} misses from {G}. That one hurts.', 'No good from {G}. Points left on the field.'],
+        third: ['Moves the chains on third down.', 'Clutch conversion on third down.', 'Big third-down conversion there.'],
+        drop: ['Dropped! {C} had it in his hands.', 'That should have been caught by {C}.'],
+        downs: ['Stopped on fourth down! What a stand by the defense.', 'They gambled and lost. Turnover on downs.']
+    };
+    function commentate(kind, o = {}) {
+        const list = CALLS[kind];
+        if (!list || !hudState.pbp || typeof hudState.pbp !== 'object') return;
+        const line = pickOne(list).replace(/\{(\w+)\}/g, (m, k) => (o[k] !== undefined && o[k] !== null ? String(o[k]) : ''));
+        hudState.pbp = { ...hudState.pbp, c: line };
+    }
+
+    // --- Instant replay ---------------------------------------------------------------
+    // Every other frame of a live play is recorded (all 22 players and the ball). After a touchdown, a takeaway
+    // or a long gain, the last ~3.5 seconds play back in slow motion before the game moves on ([SPACE] skips).
+    let replayRec = [];
+    let replayPending = false;
+    let replay = null;
+    const replayOn = () => gameMode !== 'ONLINE';
+    function resetReplay() { replayRec = []; replayPending = false; }
+    function recordReplayFrame() {
+        if (!replayOn() || playFrame % 2) return;
+        const ents = offense.concat(defenders);
+        const f = new Float32Array(ents.length * 3 + 3);
+        ents.forEach((e, i) => { f[i * 3] = e.x; f[i * 3 + 1] = e.y; f[i * 3 + 2] = e.face || 0; });
+        const n = ents.length * 3;
+        f[n] = ball.x; f[n + 1] = ball.y; f[n + 2] = ball.z || 0;
+        const h = ball.state === 'held' && player ? ents.indexOf(player) : -1;
+        replayRec.push({ f, h, n: ents.length });
+        if (replayRec.length > 900) replayRec.shift();
+    }
+    // A message timer that fires while a replay is showing waits for the replay to end
+    function deferIfReplaying(cb) { if (!replay) return false; replay.after.push(cb); return true; }
+    function markReplay() { if (replayOn() && replayRec.length > 30) replayPending = true; }
+    function startReplay(cb) {
+        replayPending = false;
+        if (replay) { replay.after.push(cb); return; }            // One at a time
+        const ents = offense.concat(defenders);
+        replay = {
+            i: Math.max(0, replayRec.length - 105), cb, after: [], gen: gameGen, prevState: gameState,
+            save: ents.map(e => [e.x, e.y, e.face, e.down]), player, ball: { ...ball }, cam: camFocusY
+        };
+        gameState = 'REPLAY';
+        replayPending = false;
+        overlayMessage.classList.add('hidden');
+    }
+    function applyReplayFrame(k) {
+        const fr = replayRec[k];
+        const ents = offense.concat(defenders);
+        if (!fr || fr.n !== ents.length) return false;
+        ents.forEach((e, i) => { e.x = fr.f[i * 3]; e.y = fr.f[i * 3 + 1]; e.face = fr.f[i * 3 + 2]; e.down = 0; });
+        const n = fr.n * 3;
+        ball.x = fr.f[n]; ball.y = fr.f[n + 1]; ball.z = fr.f[n + 2];
+        player = fr.h >= 0 ? ents[fr.h] : null;
+        ball.state = fr.h >= 0 ? 'held' : 'air';
+        camFocusY = Math.min(104, ball.y);
+        return true;
+    }
+    function updateReplay() {
+        if (!replay) return;
+        replay.i += 0.3;                                 // ~0.6x speed
+        if (replay.i >= replayRec.length - 1 || !applyReplayFrame(Math.floor(replay.i))) endReplay();
+    }
+    function endReplay() {
+        if (!replay) return;
+        const r = replay;
+        replay = null;
+        offense.concat(defenders).forEach((e, i) => { if (r.save[i]) [e.x, e.y, e.face, e.down] = r.save[i]; });
+        player = r.player;
+        Object.assign(ball, r.ball);
+        camFocusY = r.cam;
+        gameState = r.prevState;
+        replayRec = [];
+        if (r.gen !== gameGen) return;                           // The game was left mid-replay
+        // The play's own next step, then anything whose timer came due while the replay ran, in order
+        r.cb && r.cb();
+        r.after.forEach(f => f && f());
+    }
+    function drawReplayBadge() {
+        const on = gameState === 'REPLAY';
+        const el = document.getElementById('replay-badge');
+        if (el) el.classList.toggle('hidden', !on);
+        if (!on) return;
+        ctx.save();
+        ctx.fillStyle = 'rgba(0,0,0,0.16)';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.restore();
     }
 
     // =====================================================================================
@@ -9217,7 +9369,7 @@
 
         // Play-by-play line (built from text nodes: it can come from the other player's browser)
         const p = h.pbp && typeof h.pbp === 'object' ? h.pbp : null;
-        const key = p ? `${p.t}|${p.s}` : '';
+        const key = p ? `${p.t}|${p.s}|${p.c || ''}` : '';
         if (hudCache.pbp !== key) {
             hudCache.pbp = key;
             pbpTicker.textContent = '';
@@ -9226,6 +9378,12 @@
                 b.textContent = `${String(p.t)} `;
                 pbpTicker.appendChild(b);
                 pbpTicker.appendChild(document.createTextNode(String(p.s)));
+                if (p.c) {
+                    const c = document.createElement('i');
+                    c.className = 'pbp-call';
+                    c.textContent = ` “${String(p.c)}”`;
+                    pbpTicker.appendChild(c);
+                }
             } else {
                 pbpTicker.innerHTML = '&nbsp;';
             }
@@ -9380,6 +9538,7 @@
         drawEntities();
         drawWeather();
         drawKickMeter();
+        drawReplayBadge();
         updateWeatherChip();
 
         renderHUD(net.role === 'guest' ? guestHud : hudState);
