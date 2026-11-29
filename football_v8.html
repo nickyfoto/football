@@ -298,6 +298,13 @@
         .season-btn:hover { border-color: #facc15; }
         .season-section { background: rgba(15,23,42,0.9); border: 1px solid #334155; border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; }
         .season-section-title { color: #94a3b8; font-size: 0.7rem; letter-spacing: 2px; margin-bottom: 6px; }
+        .award-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 3px 0; border-bottom: 1px solid #1e293b; font-size: 0.75rem; color: #e2e8f0; }
+        .award-row.mine { color: #facc15; }
+        .award-label { color: #fbbf24; min-width: 15rem; font-size: 0.68rem; letter-spacing: 1px; }
+        .award-name { font-weight: 700; }
+        .award-line { color: #94a3b8; font-size: 0.7rem; }
+        .allpro { margin-top: 6px; }
+        .allpro-row { font-size: 0.7rem; color: #cbd5e1; padding: 1px 0; }
         .inj-row { color: #fdba74; font-size: 0.75rem; padding: 2px 0; }
         .inj-row.mine { color: #fb923c; font-weight: bold; }
         .score-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px; }
@@ -2983,6 +2990,8 @@
         sfx.init();
         gameGen++;
         if (!opts) seasonGame = null;
+        // Season games use the franchise's rosters (after drafts and development); every other game the real 2026 ones
+        if (seasonGame) applyFranchise(season); else restoreBaseRosters();
         venueHome = opts ? !!opts.userHome : true;
         isPlayoffGame = !!(opts && opts.playoff);
 
@@ -6973,7 +6982,8 @@
     }
 
     function startNewSeason(team) {
-        season = { team: team.abbr, week: 0, weeks: buildSchedule(), phase: 'regular', playoffs: null, champion: null, lastResults: [], players: {}, injuries: {} };
+        restoreBaseRosters();
+        season = { team: team.abbr, year: 2026, week: 0, weeks: buildSchedule(), phase: 'regular', playoffs: null, champion: null, lastResults: [], players: {}, injuries: {} };
         saveSeason();
         showSeasonHub();
     }
@@ -7119,6 +7129,7 @@
         const st = computeStandings();
         const seeds = { AFC: seedConference('AFC', st), NFC: seedConference('NFC', st) };
         season.phase = 'playoffs';
+        season.awards = computeAwards();             // The regular season is over: hand out the hardware
         season.playoffs = { seeds, round: 0, rounds: [] };
         const wc = [];
         for (const conf of ['AFC', 'NFC']) {
@@ -7275,6 +7286,8 @@
     function showSeasonHub() {
         if (!season) season = loadSeason();
         if (!season) { overlayMenu.classList.remove('hidden'); return; }
+        applyFranchise(season);
+        if (season.phase !== 'regular' && !season.awards) season.awards = computeAwards();
         gameState = 'MENU';
         hud.style.display = 'none';
         overlayMenu.classList.add('hidden');
@@ -7286,7 +7299,7 @@
         // Header
         const head = el('div', 'season-head');
         head.style.borderColor = me.p;
-        const title = el('div', 'season-title', `${me.name} • ${recordText(st[season.team])}`);
+        const title = el('div', 'season-title', `${season.year || 2026} ${me.name} • ${recordText(st[season.team])}`);
         let phaseText;
         if (season.phase === 'regular') phaseText = `${divisionOf(season.team)} • WEEK ${season.week + 1} OF ${season.weeks.length}`;
         else if (season.phase === 'playoffs') phaseText = `PLAYOFFS • ${ROUND_NAMES[season.playoffs.round]}`;
@@ -7359,6 +7372,13 @@
             next.appendChild(el('div', 'season-next-label', won ? `🏆 ${me.name} WIN THE SUPER BOWL!` : `${teamByAbbr(season.champion).name} WIN THE SUPER BOWL`));
         }
         seasonContent.appendChild(next);
+        renderFranchise();
+        if (season.awards) {
+            const box = el('div', 'season-section');
+            box.appendChild(el('div', 'season-section-title', `${season.year || 2026} AWARDS`));
+            renderAwards(box, season.awards);
+            seasonContent.appendChild(box);
+        }
 
         // Injury report: who's out for my team and this week's opponent
         if (season.phase !== 'done' && season.injuries) {
@@ -7471,7 +7491,7 @@
         if (s) {
             const st = computeStandings();
             const where = s.phase === 'regular' ? `WEEK ${s.week + 1}` : (s.phase === 'playoffs' ? 'PLAYOFFS' : 'SEASON OVER');
-            text.textContent = `Saved season: ${teamByAbbr(s.team).name} ${recordText(st[s.team])} • ${where}. Or pick a team below to start a new season.`;
+            text.textContent = `Saved season: ${s.year || 2026} ${teamByAbbr(s.team).name} ${recordText(st[s.team])} • ${where}. Or pick a team below to start a new season.`;
             resume.classList.remove('hidden');
         } else {
             text.textContent = 'Pick your team below: the real 2026 NFL schedule (17 games over 18 weeks, with a bye), division standings, playoffs and the Super Bowl. Play or sim each week.';
@@ -7637,6 +7657,226 @@
         table('DEFENSE', [['TKL', p => p.tkl], ['SACK', p => p.sacks], ['INT', p => p.defInt]],
             mine.filter(p => p.tkl + p.sacks + p.defInt > 0).sort((a, b) => (b.tkl + b.sacks * 5 + b.defInt * 5) - (a.tkl + a.sacks * 5 + a.defInt * 5)).slice(0, 8));
         seasonContent.appendChild(team);
+    }
+
+    // =====================================================================================
+    //  AWARDS: MVP, Offensive & Defensive Player of the Year, Coach of the Year, All-Pro first team
+    //  (decided when the regular season ends, from season stats and records)
+    // =====================================================================================
+    const offScore = (p) => p.pass / 25 + p.passTD * 4 - p.int * 3 + p.rush / 10 + p.rushTD * 6 + p.rec / 10 + p.recTD * 6;
+    const defScore = (p) => p.sacks * 4 + p.defInt * 5 + p.tkl * 0.35;
+    function computeAwards() {
+        const all = Object.values(season.players || {});
+        if (!all.length) return null;
+        const st = computeStandings();
+        const wins = (a) => (st[a] ? st[a].w + st[a].t * 0.5 : 0);
+        const line = (p, kind) => {
+            if (!p) return '';
+            if (kind === 'def') return `${p.sacks} sacks, ${p.defInt} INT, ${p.tkl} tackles`;
+            if (p.att > 50) return `${p.pass} yds, ${p.passTD} TD, ${p.int} INT`;
+            if (p.rushAtt > 60) return `${p.rush} rush yds, ${p.rushTD + p.recTD} TD`;
+            return `${p.recs} catches, ${p.rec} yds, ${p.recTD} TD`;
+        };
+        const pick = (p, kind) => p && { nm: p.nm, no: p.no, pos: p.pos, team: p.team, line: line(p, kind) };
+        const byOff = [...all].sort((a, b) => offScore(b) - offScore(a));
+        const mvp = [...all].sort((a, b) => (offScore(b) + wins(b.team) * 9) - (offScore(a) + wins(a.team) * 9))[0];
+        const opoy = byOff.find(p => p !== mvp && p.pos !== 'QB') || byOff[1];
+        const dpoy = [...all].sort((a, b) => defScore(b) - defScore(a))[0];
+        // Coach of the Year: the most wins above what the roster said (team rating)
+        const coy = nfl2026Teams.map(t => [t.abbr, wins(t.abbr) - (8.5 + ((TEAM_RATING[t.abbr] || 81) - 81) * 0.45)]).sort((a, b) => b[1] - a[1])[0];
+        // All-Pro first team
+        const POS = (list) => (p) => list.includes(p.pos);
+        const top = (filter, score, n) => all.filter(filter).sort((a, b) => score(b) - score(a)).slice(0, n);
+        const offAP = (p) => offScore(p) + wins(p.team) * (p.pos === 'QB' ? 9 : 3);  // Winning counts, most of all at QB
+        const team = [
+            ['QB', [mvp && mvp.pos === 'QB' ? mvp : top(POS(['QB']), offAP, 1)[0]].filter(Boolean)], ['RB', top(POS(['RB']), offAP, 1)], ['WR', top(POS(['WR', 'SLOT']), offAP, 3)],
+            ['TE', top(POS(['TE']), offAP, 1)], ['EDGE', top(POS(['LDE', 'RDE']), defScore, 2)], ['DT', top(POS(['DT', 'NT']), defScore, 2)],
+            ['LB', top(POS(['WLB', 'MLB', 'SLB']), defScore, 2)], ['CB', top(POS(['CB', 'NCB']), defScore, 2)], ['S', top(POS(['FS', 'SS']), defScore, 2)]
+        ].map(([label, ps]) => [label, ps.map(p => ({ nm: p.nm, team: p.team }))]);
+        return { mvp: pick(mvp), opoy: pick(opoy), dpoy: pick(dpoy, 'def'), coy: coy ? { team: coy[0], over: coy[1] } : null, allPro: team };
+    }
+    function renderAwards(box, a) {
+        if (!a) return;
+        const rows = [['MVP', a.mvp], ['OFFENSIVE PLAYER OF THE YEAR', a.opoy], ['DEFENSIVE PLAYER OF THE YEAR', a.dpoy]];
+        for (const [label, p] of rows) {
+            if (!p) continue;
+            const row = el('div', 'award-row' + (p.team === season.team ? ' mine' : ''));
+            row.appendChild(el('span', 'award-label', label));
+            row.appendChild(badgeImg(teamByAbbr(p.team), 18, 'chip-badge'));
+            row.appendChild(el('span', 'award-name', `${p.nm} (${p.pos}, ${p.team})`));
+            row.appendChild(el('span', 'award-line', p.line));
+            box.appendChild(row);
+        }
+        if (a.coy) {
+            const row = el('div', 'award-row' + (a.coy.team === season.team ? ' mine' : ''));
+            row.appendChild(el('span', 'award-label', 'COACH OF THE YEAR'));
+            row.appendChild(badgeImg(teamByAbbr(a.coy.team), 18, 'chip-badge'));
+            row.appendChild(el('span', 'award-name', teamByAbbr(a.coy.team).name));
+            row.appendChild(el('span', 'award-line', `${a.coy.over >= 0 ? '+' : ''}${a.coy.over.toFixed(1)} wins over expectations`));
+            box.appendChild(row);
+        }
+        const ap = el('div', 'allpro');
+        ap.appendChild(el('div', 'div-title', 'ALL-PRO FIRST TEAM'));
+        for (const [label, ps] of a.allPro) {
+            ap.appendChild(el('div', 'allpro-row', `${label}: ${ps.map(p => `${p.nm} (${p.team})`).join(', ')}`));
+        }
+        box.appendChild(ap);
+    }
+
+    // =====================================================================================
+    //  FRANCHISE: more than one season. Each offseason players develop or decline, every team drafts a
+    //  rookie (worst record picks first, for its weakest spot), and team ratings are recomputed from the
+    //  new rosters and last season's record. The changed rosters live in the save and apply only in Season mode.
+    // =====================================================================================
+    const BASE_ROSTERS = {};
+    nfl2026Teams.forEach(t => { BASE_ROSTERS[t.abbr] = JSON.stringify({ roster: t.roster, depth: t.depth }); });
+    const BASE_FORM = { ...TEAM_FORM };
+    let franchiseApplied = '';
+    function recomputeTeamRatings() {
+        const raw = nfl2026Teams.map((t) => [t.abbr, rosterStrength(t)]);
+        const mean = raw.reduce((s, x) => s + x[1], 0) / raw.length;
+        const sd = Math.sqrt(raw.reduce((s, x) => s + (x[1] - mean) ** 2, 0) / raw.length) || 1;
+        for (const [abbr, s] of raw) {
+            ROSTER_RATING[abbr] = Math.round(Math.min(94, Math.max(66, 81 + (s - mean) / sd * 5.5)));
+            TEAM_RATING[abbr] = Math.round(0.5 * (TEAM_FORM[abbr] || 78) + 0.5 * ROSTER_RATING[abbr]);
+        }
+        for (const k in badgeCache) delete badgeCache[k];
+    }
+    function setRosters(map, form) {
+        for (const t of nfl2026Teams) {
+            const r = JSON.parse(map[t.abbr]);
+            t.roster = r.roster;
+            t.depth = r.depth;
+        }
+        Object.assign(TEAM_FORM, form);
+        recomputeTeamRatings();
+    }
+    function restoreBaseRosters() {
+        if (!franchiseApplied) return;
+        franchiseApplied = '';
+        setRosters(BASE_ROSTERS, BASE_FORM);
+    }
+    function applyFranchise(s) {
+        if (!s || !s.rosters) { restoreBaseRosters(); return; }
+        const tag = `${s.team}:${s.year}`;
+        if (franchiseApplied === tag) return;
+        setRosters(s.rosters, s.teamForm || BASE_FORM);
+        franchiseApplied = tag;
+    }
+    const FIRST = ['Jalen', 'Marcus', 'Tyrell', 'Caleb', 'Devin', 'Isaiah', 'Brock', 'Malik', 'Trey', 'Xavier', 'Cole', 'Darius', 'Quentin', 'Rashad', 'Elijah', 'Jaylen', 'Mason', 'Kendrick', 'Zion', 'Tavon', 'Bryce', 'Dante', 'Hunter', 'Andre', 'Keshawn', 'Logan', 'Amari', 'Jordan', 'Cam', 'Nate'];
+    const LAST = ['WALLACE', 'BRENNAN', 'OKAFOR', 'HOLLOWAY', 'PRICE', 'MERCER', 'DUNCAN', 'FOSTER', 'GRAVES', 'ASHFORD', 'BELLAMY', 'COLLIER', 'DRAYTON', 'EMBRY', 'FAIRLEY', 'GAINES', 'HADLEY', 'IVERSON', 'JUDD', 'KEMP', 'LANGSTON', 'MOSLEY', 'NASH', 'ODOM', 'PRUITT', 'QUARLES', 'RANSOM', 'SUTTON', 'TATUM', 'UPTON', 'VAUGHN', 'WHITFIELD', 'YANCEY', 'ZELLER'];
+    const SLOT_NEED = { qb: 1.6, rb: 0.7, wr1: 1, wr2: 1, wr3: 0.8, te: 0.8, ol: 0.9, dl: 1, lb: 0.8, db: 1, sam: 0.5 };
+    function runOffseason() {
+        const st = computeStandings();
+        const draft = [];
+        // Draft order: worst record first, the champion last
+        const order = rankTeams(nfl2026Teams.map(t => t.abbr), st).reverse();
+        const champ = season.champion;
+        if (champ) { order.splice(order.indexOf(champ), 1); order.push(champ); }
+        const players = season.players || {};
+        // 1) Development: young-in-career players climb, stars drift down; a big season helps
+        for (const t of nfl2026Teams) {
+            const dev = (p) => {
+                if (!p || !p.r) return;
+                const sp = players[`${t.abbr}|${p.no}|${p.nm}`];
+                const big = sp ? Math.min(2, (offScore(sp) / 250) + (defScore(sp) / 45)) : 0;
+                p.r = Math.round(clamp(p.r + gauss() * 2.2 + (74 - p.r) * 0.05 + big * 0.7, 45, 99));
+            };
+            for (const [key, i] of IR_SLOTS) {
+                dev(IR_GET(t.roster, key, i));
+                (IR_GET(t.depth, key, i) || []).forEach(dev);
+            }
+            dev(t.roster.k); dev(t.roster.p);
+        }
+        // 2) The draft: one round, each team fills its weakest spot
+        const used = new Set();
+        order.forEach((abbr, i) => {
+            const t = teamByAbbr(abbr);
+            let best = null;
+            for (const [key, idx] of IR_SLOTS) {
+                const s = IR_GET(t.roster, key, idx);
+                if (!s) continue;
+                const need = (80 - (s.r || 72)) * (SLOT_NEED[key] || 0.8) + Math.random() * 3;
+                if (!best || need > best.need) best = { key, idx, need, starter: s };
+            }
+            if (!best) return;
+            let nm;
+            do { nm = LAST[Math.floor(Math.random() * LAST.length)]; } while (used.has(abbr + nm) && used.size < 900);
+            used.add(abbr + nm);
+            const r = Math.round(clamp(76 - i * 0.25 + gauss() * 3, 60, 85));
+            const rookie = { no: String(10 + Math.floor(Math.random() * 89)), nm, first: FIRST[Math.floor(Math.random() * FIRST.length)], pos: best.starter.pos, r, rookie: true };
+            const list = IR_GET(t.depth, best.key, best.idx);
+            let starts = false;
+            if (r > (best.starter.r || 72)) {
+                // He takes the job; the old starter moves to the top of the depth chart
+                if (best.idx === undefined) t.roster[best.key] = rookie; else t.roster[best.key][best.idx] = rookie;
+                if (list) list.unshift({ ...best.starter });
+                starts = true;
+            } else if (list) {
+                list.splice(list.length && r > (list[0].r || 60) ? 0 : list.length, 0, rookie);
+            }
+            draft.push({ pick: i + 1, abbr, nm: `${rookie.first} ${nm}`, pos: rookie.pos, r, starts });
+        });
+        // 3) Team ratings: last season's record moves form, the new rosters move talent
+        const form = {};
+        for (const t of nfl2026Teams) {
+            const s = st[t.abbr];
+            const wp = s ? (s.w + s.t * 0.5) / Math.max(1, s.w + s.l + s.t) : 0.5;
+            form[t.abbr] = Math.round(0.5 * (TEAM_FORM[t.abbr] || 78) + 0.5 * (70 + wp * 24));
+        }
+        Object.assign(TEAM_FORM, form);
+        recomputeTeamRatings();
+        const rosters = {};
+        nfl2026Teams.forEach(t => { rosters[t.abbr] = JSON.stringify({ roster: t.roster, depth: t.depth }); });
+        return { draft, rosters, form };
+    }
+    function startNextSeason() {
+        if (!season || season.phase !== 'done') return;
+        applyFranchise(season);
+        const year = season.year || 2026;
+        const st = computeStandings();
+        const history = (season.history || []).concat([{ year, record: recordText(st[season.team]), champion: season.champion, mvp: season.awards && season.awards.mvp ? `${season.awards.mvp.nm} (${season.awards.mvp.team})` : '' }]);
+        const off = runOffseason();
+        // Same 18-week slate, home and away swapped every other year (no international sites)
+        const flip = (year + 1) % 2 === 1;
+        const weeks = buildSchedule().map(wk => wk.map(g => ({ h: flip && !g.neutral ? g.a : g.h, a: flip && !g.neutral ? g.h : g.a, hs: null, as: null })));
+        season = { team: season.team, year: year + 1, week: 0, weeks, phase: 'regular', playoffs: null, champion: null, lastResults: [], players: {}, injuries: {},
+            history, draft: off.draft, rosters: off.rosters, teamForm: off.form };
+        franchiseApplied = `${season.team}:${season.year}`;
+        saveSeason();
+        showSeasonHub();
+    }
+    function renderFranchise() {
+        if (season.phase === 'done') {
+            const box = el('div', 'season-section');
+            box.appendChild(el('div', 'season-section-title', 'OFFSEASON'));
+            box.appendChild(el('div', 'season-next-label', `Players develop, every team drafts a rookie, and team ratings are recalculated.`));
+            const b = el('button', 'season-btn', `START THE ${(season.year || 2026) + 1} SEASON`);
+            b.style.background = 'linear-gradient(180deg, #16a34a, #166534)';
+            b.addEventListener('click', startNextSeason);
+            box.appendChild(b);
+            seasonContent.appendChild(box);
+        }
+        if (season.draft && season.week === 0 && season.phase === 'regular') {
+            const box = el('div', 'season-section');
+            box.appendChild(el('div', 'season-section-title', `${season.year} DRAFT • FIRST ROUND`));
+            const mine = season.draft.find(d => d.abbr === season.team);
+            if (mine) box.appendChild(el('div', 'season-next-label', `Your pick (#${mine.pick}): ${mine.nm}, ${mine.pos}, ${mine.r} OVR${mine.starts ? ' • starts right away' : ''}`));
+            const grid = el('div', 'score-grid');
+            season.draft.slice(0, 32).forEach(d => {
+                grid.appendChild(el('div', 'score-cell' + (d.abbr === season.team ? ' mine' : ''), `#${d.pick} ${d.abbr}: ${d.nm} ${d.pos} ${d.r}${d.starts ? ' ★' : ''}`));
+            });
+            box.appendChild(grid);
+            seasonContent.appendChild(box);
+        }
+        if (season.history && season.history.length) {
+            const box = el('div', 'season-section');
+            box.appendChild(el('div', 'season-section-title', 'FRANCHISE HISTORY'));
+            for (const h of season.history) {
+                box.appendChild(el('div', 'inj-row' + (h.champion === season.team ? ' mine' : ''), `${h.year}: ${season.team} ${h.record} • Champion ${h.champion}${h.champion === season.team ? ' 🏆' : ''}${h.mvp ? ` • MVP ${h.mvp}` : ''}`));
+            }
+            seasonContent.appendChild(box);
+        }
     }
 
     // =====================================================================================
