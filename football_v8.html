@@ -474,6 +474,8 @@
             <div id="review-hint" class="hidden text-center text-xs md:text-sm" style="color:#fecaca; background: rgba(127,29,29,0.75); border: 1px solid #ef4444; border-radius: 8px; padding: 6px 12px; max-width: 40rem;"></div>
             <div id="snap-row" class="flex flex-wrap justify-center gap-3 items-center">
             <button id="challenge-btn" class="hidden arcade-btn" style="background: linear-gradient(180deg, #dc2626, #7f1d1d); padding: 10px 16px; font-size: 0.9rem;">RED FLAG: CHALLENGE [C]</button>
+            <button id="spike-btn" class="hidden arcade-btn" style="background: linear-gradient(180deg, #f59e0b, #92400e); padding: 10px 16px; font-size: 0.9rem;">SPIKE [.]</button>
+            <button id="kneel-btn" class="hidden arcade-btn" style="background: linear-gradient(180deg, #10b981, #065f46); padding: 10px 16px; font-size: 0.9rem;">KNEEL [,]</button>
             <button id="fg-btn" class="hidden arcade-btn" style="background: linear-gradient(180deg, #0ea5e9, #075985); padding: 10px 16px; font-size: 0.9rem;">FIELD GOAL [ENTER]</button>
             <button id="timeout-btn" class="arcade-btn" style="background: linear-gradient(180deg, #475569, #1e293b); padding: 10px 16px; font-size: 0.9rem;">TIMEOUT [T]</button>
             <button id="snap-btn" class="arcade-btn" style="background: linear-gradient(180deg, #2563eb, #1d4ed8);">SNAP BALL [SPACE]</button>
@@ -2564,6 +2566,8 @@
         else if (code === 'KeyQ') doAction('switch');
         else if (code === 'KeyT') doAction('timeout');
         else if (e.key === 'Enter') doAction('fieldGoal');
+        else if (e.key === '.') doAction('clockPlay', 'SPIKE');
+        else if (e.key === ',') doAction('clockPlay', 'KNEEL');
         else if (code === 'KeyF') doAction('juke');
         else if (code === 'KeyC') doAction('challenge');
         else if (code === 'KeyX') doAction('speed');
@@ -2671,6 +2675,8 @@
     snapBtn.addEventListener('click', () => doAction('snap'));
     timeoutBtn.addEventListener('click', () => doAction('timeout'));
     $('fg-btn').addEventListener('click', () => doAction('fieldGoal'));
+    $('spike-btn').addEventListener('click', () => doAction('clockPlay', 'SPIKE'));
+    $('kneel-btn').addEventListener('click', () => doAction('clockPlay', 'KNEEL'));
     challengeBtn.addEventListener('click', () => doAction('challenge'));
     challengeBtn2.addEventListener('click', () => doAction('challenge'));
     puntBtn.addEventListener('click', () => doAction('punt'));
@@ -2770,6 +2776,9 @@
                 if (s && canChallenge(s)) startReview(s, () => checkFourthDownOrNextPlay());
                 break;
             }
+            case 'clockPlay':
+                if (onOffense && !aiOffense() && (!online || snapAllowed())) runClockPlay(String(arg));
+                break;
             case 'fieldGoal':
                 if (onOffense && !aiOffense() && canKickFgNow()) kickFieldGoalNow();
                 break;
@@ -4024,8 +4033,8 @@
         else if (mode === 'CONVOY') frames = rand(30, 80);
         else if (isOL(blk)) {
             const r = Math.random();
-            const stuff = lineman ? (selectedDefPlay.id === 'RUN' ? 0.1 : 0.06) : 0.02;
-            if (r < stuff) frames = rand(6, 18);                                                   // Penetration: blown block, play's dead in the backfield
+            const stuff = lineman ? (selectedDefPlay.id === 'RUN' ? 0.18 : 0.13) : 0.03;
+            if (r < stuff) { frames = rand(6, 18); def.pen = true; }                               // Penetration: blown block, play's dead in the backfield
             else if (r < stuff + (selectedDefPlay.id === 'RUN' ? 0.24 : 0.14)) frames = rand(30, 60); // Wins the rep a beat later
             else frames = rand(100, 230);
         }
@@ -4067,7 +4076,8 @@
                 blk.eng = null;
                 blk.blockCd = 40;
                 // A rusher who beats his man has a window before anyone can pick him up again
-                def.blockCd = blk.blockMode === 'PASS' ? 75 : 25;
+                def.blockCd = blk.blockMode === 'PASS' ? 75 : (def.pen ? 60 : 25); // A penetrator is loose in the backfield
+                def.pen = false;
             }
         }
     }
@@ -4941,6 +4951,7 @@
             if (e.down > 0) { e.down--; brake(e, 0.8); continue; }
             if (e.jukeCd > 0) e.jukeCd--;
             if (e.elusive > 0) e.elusive--;
+            if (e.bounce > 0) e.bounce--;
             if (e === player && ball.state === 'held') {
                 if (e === qb && !hasCrossedLOS && !isReturn && play.type === 'RUN' && !qb.scramble) { if (play.kneel) { /* taking a knee */ } else if (play.qbRun) qbAutoDrop(e); else seek(e, ballSpotX + 0.2, qb.dropY - 0.3, 0.4); }
                 else if (humanOff) humanCarrier(e, inpO);
@@ -5021,7 +5032,7 @@
         playLog.rusher = rbE;
         ball.state = 'held';
         for (const d of defenders) {
-            d.readAt = playFrame + Math.round(['FILL', 'RUSH'].includes(d.role) ? rand(2, 5) : rand(12, 24));
+            d.readAt = playFrame + Math.round(['FILL', 'RUSH'].includes(d.role) ? rand(2, 5) : (d.role === 'DEEP' || d.role === 'MAN' ? rand(18, 32) : rand(12, 24)));
             // Linebackers guess wrong sometimes: a false step, caught in the wash, flowing with the line
             if (['WLB', 'MLB', 'SLB'].includes(d.pos) && Math.random() < 0.2) d.readAt += Math.round(rand(8, 20));
         }
@@ -5208,7 +5219,8 @@
             default: {
                 // Chasing the ball carrier: good angles make up a little ground (no free breakaways)
                 const tgt = pursuitTarget(d);
-                seek(d, tgt.x, tgt.y, player && player !== qb ? 1.05 : 1, 0.01);
+                // ...but a man chasing from behind can't run down a back who has a step on him
+                seek(d, tgt.x, tgt.y, player && player !== qb ? (d.y > player.y - 0.5 || !designedRun() ? 1.05 : 0.97) : 1, 0.01);
             }
         }
     }
@@ -5247,6 +5259,8 @@
     // =====================================================================================
     //  TACKLING
     // =====================================================================================
+    // A handoff (not a catch, scramble or return)
+    const designedRun = () => !isReturn && !!playLog && playLog.type === 'run' && playLog.caughtAt === undefined && player !== qb;
     function checkTackles() {
         const c = player;
         const humanDef = humanDefense();
@@ -5260,12 +5274,18 @@
             let p = 0.91;
             p -= 0.08 * clamp(speedOf(c) / c.spd, 0, 1);
             if (c.elusive > 0) p -= 0.3;
+            else if (c.bounce > 0) p -= 0.12;
             if (d.eng) p = 0.14;                       // Arm tackle while engaged with a blocker
             if (isOL(c) || c.pos === 'QB' && !hasCrossedLOS && !c.scramble) p += 0.08;
             let help = 0;
             for (const o of defenders) if (o !== d && o.down === 0 && dist(o, c) < 1.9) help++;
             p += help * 0.11;
             p += (d.rf || 0) * 0.05 - runnerGrade(c) * 0.09; // Sure tacklers vs. backs who break them
+            // Second level: a back through the hole at speed makes linebackers miss (where 10-20 yard runs come from)
+            if (designedRun() && ['WLB', 'MLB', 'SLB', 'SS'].includes(d.pos) && c.y > lineOfScrimmage + 2.5 && c.y < lineOfScrimmage + 10
+                && speedOf(c) > c.spd * 0.7) p -= 0.08;
+            // A back met at or behind the line, before he's built up speed, goes down (stuffs)
+            if (designedRun() && c.y < lineOfScrimmage + 1) p += 0.12;
             // Open field, one on one, past the line: the hardest tackle in football
             if (help === 0 && !d.eng && c.y > lineOfScrimmage + 2.5 && !isReturn) p -= 0.07;
             if (mine) p += 0.07;
@@ -5285,6 +5305,8 @@
             d.vy *= 0.3;
             c.vx *= 0.8;
             c.vy *= 0.8;
+            // Bouncing off contact: a moment where the next man has a harder time wrapping him up
+            if (designedRun() && c.y > lineOfScrimmage + 1) c.bounce = 12;
             playLog.broken = (playLog.broken || 0) + 1;
             fx('pads');
         }
@@ -6265,6 +6287,23 @@
         if (lineOfScrimmage < 92) options.push({ id: 'PUNT', label: 'PUNT', sub: 'FLIP THE FIELD' });
         if (fgd <= 66) options.push({ id: 'FG', label: 'FIELD GOAL', sub: `${fgd} YDS • ${Math.round(wxFgChance(fgd, false) * 100)}%` });
         offerChoice('FOURTH', '4TH DOWN DECISION', `${togo} TO GO FROM THE ${spotText(lineOfScrimmage).toUpperCase()}`, options, () => aiFourthDown(togo, fgd));
+    }
+
+    // Clock plays for a human offense: spike (clock running late in a half) and kneel (protecting a lead, or to end the half)
+    function canSpikeNow() {
+        return gameState === 'PRE_SNAP' && !isTwoPointConversion && !isPAT && !isReturn && down < 4 && clockRunning && lateInHalf();
+    }
+    function canKneelNow() {
+        if (gameState !== 'PRE_SNAP' || isTwoPointConversion || isPAT || isReturn || down >= 4) return false;
+        const me = possession === 'HOME' ? scoreHome : scoreAway;
+        const opp = possession === 'HOME' ? scoreAway : scoreHome;
+        return (quarter >= 4 && me > opp && gameClock <= 150) || (quarter === 2 && gameClock <= 60);
+    }
+    function runClockPlay(id) {
+        if (!(id === 'SPIKE' ? canSpikeNow() : (id === 'KNEEL' ? canKneelNow() : false))) return;
+        selectedOffPlay = CLOCK_PLAYS[id];
+        setupFormationEntities();
+        snapBall();
     }
 
     // Field goal on any down: the unit has to hustle on with the clock running late in a half (~8s)
@@ -8892,7 +8931,10 @@
         const tLeft = Number((net.role === 'guest' ? guestHud : hudState)[tSide === 'HOME' ? 'toH' : 'toA']) || 0;
         timeoutBtn.disabled = tLeft <= 0;
         // Late in a half, the offense can send the kicker out on any down
-        toggle($('fg-btn'), onOffense && gameMode !== 'CPU' && !(gameMode === '1P' && isDefense) && canKickFgNow());
+        const humanOffBtns = onOffense && gameMode !== 'CPU' && !(gameMode === '1P' && isDefense);
+        toggle($('fg-btn'), humanOffBtns && canKickFgNow());
+        toggle($('spike-btn'), humanOffBtns && canSpikeNow());
+        toggle($('kneel-btn'), humanOffBtns && canKneelNow());
         if (canKickFgNow()) setText($('fg-btn'), 'fgb', `FIELD GOAL ${fgDistance(lineOfScrimmage)} YDS [ENTER]`);
         setText(timeoutBtn, 'tob', `TIMEOUT [T] (${tLeft})`);
         if (inGame && gameState === 'PRE_SNAP') renderPlaybookUI();
