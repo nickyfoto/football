@@ -2566,6 +2566,7 @@
         else if (code === 'KeyQ') doAction('switch');
         else if (code === 'KeyT') doAction('timeout');
         else if (e.key === 'Enter') doAction('fieldGoal');
+        else if (code === 'KeyB') doAction('blitz');
         else if (e.key === '.') doAction('clockPlay', 'SPIKE');
         else if (e.key === ',') doAction('clockPlay', 'KNEEL');
         else if (code === 'KeyF') doAction('juke');
@@ -2749,7 +2750,7 @@
             // In 1P the user also snaps for the CPU offense
             if (gameState === 'PRE_SNAP' && (onOffense || !online)) a = 'snap';
             else if (onDefense && gameState !== 'PUNT_AIMING') a = 'switch';
-            else if (gameState === 'PUNT_AIMING') a = 'punt';
+            else if (gameState === 'PUNT_AIMING' || gameState === 'FIELD_GOAL_AIMING') a = 'punt';
             else if (canPass && onOffense) { a = 'pass'; arg = -1; }
             else if (onOffense) a = 'juke';
             else return;
@@ -2760,9 +2761,11 @@
                 if (gameState === 'PRE_SNAP' && (!online || (onOffense && snapAllowed()))) snapBall();
                 break;
             case 'punt':
-                if (onOffense && gameState === 'PUNT_AIMING') executePunt();
+                if (onOffense && kickMeter && (gameState === 'PUNT_AIMING' || gameState === 'FIELD_GOAL_AIMING')) stopKickMeter();
+                else if (onOffense && gameState === 'PUNT_AIMING') executePunt();
                 break;
             case 'pass':
+                if (gameState === 'PRE_SNAP' && onOffense && !aiOffense()) { cycleHotRoute(arg); break; }
                 if (!onOffense || !canPass || aiOffense()) break;
                 if (Number.isInteger(arg) && arg >= 0) throwPassToIndex(arg);
                 else throwPass();
@@ -2776,6 +2779,9 @@
                 if (s && canChallenge(s)) startReview(s, () => checkFourthDownOrNextPlay());
                 break;
             }
+            case 'blitz':
+                if (onDefense) toggleUserBlitz();
+                break;
             case 'clockPlay':
                 if (onOffense && !aiOffense() && (!online || snapAllowed())) runClockPlay(String(arg));
                 break;
@@ -3566,7 +3572,32 @@
         if (t.pass + t.run > 24) { t.pass *= 0.9; t.run *= 0.9; t.runYds *= 0.9; t.deep *= 0.9; t.qbRun = (t.qbRun || 0) * 0.9; }
     }
 
+    // Pre-snap adjustments. Offense: hot routes (A/S/D/W/E cycles a receiver's route on a pass play).
+    // Defense: B sends the defender you control on a blitz.
+    let hotRoutes = {};
+    const HOT_ROUTES = ['GO', 'SLANT', 'QOUT', 'CURL', 'DRAG', 'BLOCK'];
+    const routeFor = (play, k) => (hotRoutes[k] !== undefined ? hotRoutes[k] : play.routes[k]);
+    function cycleHotRoute(k) {
+        const play = selectedOffPlay;
+        if (gameState !== 'PRE_SNAP' || play.type !== 'PASS' || play.spike || !Number.isInteger(k) || k < 0 || k > 4) return;
+        if (k === 4 && play.playAction) return;                       // The back has to sell the fake
+        const base = play.routes[k] || 'BLOCK';
+        const list = [base, ...HOT_ROUTES.filter(x => x !== base)];
+        const next = list[(list.indexOf(routeFor(play, k) || base) + 1) % list.length];
+        if (next === base) delete hotRoutes[k]; else hotRoutes[k] = next;
+        fx('juke');
+    }
+    function toggleUserBlitz() {
+        if (gameState !== 'PRE_SNAP') return;
+        const d = defenders[controlledDefIndex];
+        if (!d || ['LDE', 'DT', 'NT', 'RDE'].includes(d.pos)) return;  // Linemen rush anyway
+        if (d.userBlitz) { d.role = d.userBlitz; d.userBlitz = null; }
+        else { d.userBlitz = d.role; d.role = 'RUSH'; d.man = -1; }
+        fx('juke');
+    }
+
     function setupFormationEntities() {
+        hotRoutes = {};
         const o = lineupFor(possession);
         const ot = offTm();
         const dt = defTm();
@@ -3932,7 +3963,7 @@
         }
         RECV.forEach((idx, k) => {
             const r = offense[idx];
-            const routeName = play.routes[k];
+            const routeName = routeFor(play, k);
             if (k === 4 && play.type === 'RUN') return; // The back runs it (or blocks on a QB run)
             if (k === 4 && play.playAction) {
                 r.route = { pts: routePoints(r, routeName, bx), end: R[routeName].end, delay: play.playAction + 6 };
@@ -4847,8 +4878,12 @@
             case 'PUNT_AIMING':
                 preSnapFrames++;
                 if (aiOffense() && preSnapFrames > 75) executePunt();
+                else if (humanKicker() && !kickMeter && preSnapFrames > 20) startKickMeter('punt', { speed: 0.065 });
+                updateKickMeter();
                 return;
             case 'FIELD_GOAL_AIMING':
+                updateKickMeter();
+                return;
             case 'CHOICE':
             case 'MENU':
             case 'GAME_OVER':
@@ -6459,9 +6494,12 @@
         updateHUD();
         hudState.dd = isPAT ? 'EXTRA POINT' : 'FIELD GOAL';
         hudState.yd = `${distance} YDS`;
+        const meter = humanKicker() && !kickResult.blocked;
         showBigMessage(isPAT ? 'EXTRA POINT' : `${distance}-YARD FIELD GOAL`, '#38bdf8', () => {
-            if (gameState === 'FIELD_GOAL_AIMING') executeFieldGoal(kicker, holdY);
-        }, 1300, `${o.k.nm} • ${Math.round(chance * 100)}% FROM HERE`);
+            if (gameState !== 'FIELD_GOAL_AIMING') return;
+            if (meter) startKickMeter('fg', { kicker, holdY, w: clamp(0.06 + chance * 0.42, 0.08, 0.48), speed: 0.05 + Math.max(0, distance - 20) * 0.0011 + weather.wind * 0.0012 });
+            else executeFieldGoal(kicker, holdY);
+        }, meter ? 900 : 1300, `${o.k.nm} • ${Math.round(chance * 100)}% FROM HERE${meter ? ' • STOP THE NEEDLE IN THE GREEN [SPACE]' : ''}`);
     }
 
     function executeFieldGoal(kicker, holdY) {
@@ -6510,12 +6548,12 @@
                     tx = MID + clamp(gauss() * 1.1, -2.6, 2.6);
                     zAtPlane = r.distance > 50 ? rand(3.9, 5.2) : rand(5, 8);
                     r.miss = '';
-                } else if (r.distance >= 48 && Math.random() < 0.4) {
+                } else if (r.short || (r.short === undefined && r.distance >= 48 && Math.random() < 0.4)) {
                     tx = MID + gauss() * 1.5;
                     zAtPlane = rand(1.6, 3.0);
                     r.miss = 'SHORT';
                 } else {
-                    const side = Math.random() < 0.5 ? -1 : 1;
+                    const side = r.side || (Math.random() < 0.5 ? -1 : 1);
                     tx = MID + side * (3.25 + rand(0.2, 2.6));
                     zAtPlane = rand(4, 7);
                     r.miss = side < 0 ? 'WIDE LEFT' : 'WIDE RIGHT';
@@ -6573,6 +6611,41 @@
     // =====================================================================================
     //  PUNTS
     // =====================================================================================
+    // Kicking meter for a human kicker (offline): a needle sweeps the bar, Space/KICK stops it.
+    // Field goals: stop it inside the green (narrower on long kicks, faster in wind) or it sails wide that way.
+    // Punts: the closer to the center, the bigger the boot; near the ends it's a shank.
+    let kickMeter = null;
+    let puntPower = null;
+    const humanKicker = () => !aiOffense() && gameMode !== 'ONLINE' && gameMode !== 'CPU';
+    function startKickMeter(kind, opts) {
+        kickMeter = { kind, ph: Math.random() * 6.28, frames: 0, ...opts };
+    }
+    function updateKickMeter() {
+        if (!kickMeter) return;
+        kickMeter.ph += kickMeter.speed;
+        kickMeter.frames++;
+        if (kickMeter.frames > 420) stopKickMeter();      // Seven seconds and the snap comes anyway
+    }
+    const meterX = () => (kickMeter ? Math.sin(kickMeter.ph) : 0);
+    function stopKickMeter() {
+        const m = kickMeter;
+        if (!m) return;
+        const x = meterX();
+        kickMeter = null;
+        if (m.kind === 'fg') {
+            if (!kickResult.blocked) {
+                kickResult.good = Math.abs(x) <= m.w;
+                kickResult.side = x < 0 ? -1 : 1;
+                // Way off the mark on a long one: it comes up short
+                kickResult.short = !kickResult.good && kickResult.distance >= 48 && Math.abs(x) > Math.min(0.95, m.w * 2.2);
+            }
+            executeFieldGoal(m.kicker, m.holdY);
+        } else {
+            puntPower = 1 - Math.abs(x);
+            executePunt();
+        }
+    }
+
     function setupPunt() {
         isReturn = false;
         hasCrossedLOS = false;
@@ -6716,7 +6789,10 @@
         }
         // NFL gross punt ~47 yards, measured from the line of scrimmage (the punter stands ~14 back)
         const L = lineOfScrimmage;
-        let gross = clamp(47 + ((punter.rf || 0) * 3) + wxKickYards() + gauss() * 5, 25, 72); // Wind and cold move punts
+        // Wind and cold move punts; a human punter's timing adds or costs up to ~10 yards
+        const timing = puntPower === null ? 0 : (puntPower - 0.6) * 22;
+        let gross = clamp(47 + ((punter.rf || 0) * 3) + wxKickYards() + timing + gauss() * (puntPower === null ? 5 : 3), 22, 72);
+        puntPower = null;
         let pooch = false;
         if (L + gross > 96) {
             // Near midfield: pooch it toward the 10 instead of booting a touchback
@@ -8154,7 +8230,7 @@
             }
             RECV.forEach((idx, k) => {
                 const r = offense[idx];
-                const name = play.routes[k];
+                const name = routeFor(play, k);
                 if (!name || name === 'BLOCK' || (k === 4 && play.type === 'RUN')) return;
                 let pts = routePoints(r, name, ballSpotX);
                 if (!pts) return;
@@ -8275,6 +8351,40 @@
         }
         drawBallInFlight();
     }
+
+    // The kicking meter: a bar with the target zone and a sweeping needle, low and centered
+    function drawKickMeter() {
+        if (!kickMeter || !['FIELD_GOAL_AIMING', 'PUNT_AIMING'].includes(gameState)) return;
+        const dpr = canvas.width / (canvas.clientWidth || canvas.width);
+        const w = Math.min(canvas.width * 0.7, 420 * dpr);
+        const h = 20 * dpr;
+        const x0 = (canvas.width - w) / 2;
+        const y0 = canvas.height * 0.62;
+        ctx.save();
+        ctx.fillStyle = 'rgba(15,23,42,0.88)';
+        ctx.fillRect(x0 - 6 * dpr, y0 - 22 * dpr, w + 12 * dpr, h + 30 * dpr);
+        ctx.fillStyle = '#7f1d1d';
+        ctx.fillRect(x0, y0, w, h);
+        if (kickMeter.kind === 'fg') {
+            const zw = (w / 2) * kickMeter.w;               // The needle spans -1..1 across the bar
+            ctx.fillStyle = '#16a34a';
+            ctx.fillRect(x0 + w / 2 - zw, y0, zw * 2, h);
+        } else {
+            const g = ctx.createLinearGradient(x0, 0, x0 + w, 0);
+            g.addColorStop(0, '#7f1d1d'); g.addColorStop(0.3, '#ca8a04'); g.addColorStop(0.5, '#16a34a'); g.addColorStop(0.7, '#ca8a04'); g.addColorStop(1, '#7f1d1d');
+            ctx.fillStyle = g;
+            ctx.fillRect(x0, y0, w, h);
+        }
+        const nx = x0 + w / 2 + meterX() * (w / 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(nx - 2 * dpr, y0 - 5 * dpr, 4 * dpr, h + 10 * dpr);
+        ctx.font = `700 ${12 * dpr}px Oswald, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillText(kickMeter.kind === 'fg' ? 'STOP IN THE GREEN • [SPACE]' : 'PUNT POWER • STOP IN THE MIDDLE • [SPACE]', canvas.width / 2, y0 - 8 * dpr);
+        ctx.restore();
+    }
+
 
     // =====================================================================================
     //  SIMULATION LOOP (offline + online host)
@@ -8940,7 +9050,8 @@
         if (inGame && gameState === 'PRE_SNAP') renderPlaybookUI();
         else renderPlaybookUI.key = '';
 
-        toggle(overlayPunt, onOffense && gameState === 'PUNT_AIMING' && !(gameMode === '1P' && isDefense));
+        toggle(overlayPunt, onOffense && !(gameMode === '1P' && isDefense) && (gameState === 'PUNT_AIMING' || (gameState === 'FIELD_GOAL_AIMING' && !!kickMeter)));
+        setText(puntBtn, 'pbt', gameState === 'FIELD_GOAL_AIMING' ? 'KICK [SPACE]' : (kickMeter ? 'PUNT: STOP THE NEEDLE [SPACE]' : 'PUNT BALL [SPACE]'));
         const canThrow = onOffense && qbCanThrow() && !(gameMode === '1P' && isDefense);
         toggle(passBtn, canThrow);
         toggle(passIconsBar, canThrow);
@@ -8989,9 +9100,9 @@
 
         let help;
         if (gameMode === 'CPU') help = `CPU VS CPU • ${userTeam.abbr} vs ${aiTeam.abbr} • [X] SPEED ${simSpeed}X • MENU TO LEAVE`;
-        else if (localOnDefense()) help = 'DEFENSE: TAP A DEFENDER / [Q] NEAREST TO BALL • ARROWS / DRAG TO MOVE • RUN INTO THE CARRIER TO TACKLE • [F] DIVE';
+        else if (localOnDefense()) help = gameState === 'PRE_SNAP' ? 'DEFENSE: TAP A DEFENDER / [Q] CYCLE • [B] SEND HIM ON A BLITZ • ARROWS / DRAG TO MOVE • [F] DIVE' : 'DEFENSE: TAP A DEFENDER / [Q] NEAREST TO BALL • ARROWS / DRAG TO MOVE • RUN INTO THE CARRIER TO TACKLE • [F] DIVE';
         else if (canThrow) help = 'QB: [A/S/D/W/E] THROW TO RECEIVER • [SPACE] MOST OPEN • ARROWS / DRAG TO ESCAPE • [F] SPIN';
-        else if (gameState === 'PRE_SNAP') help = 'PICK A PLAY (CLICK OR ITS KEY: 1-0, R, Y, U...) • [SPACE] SNAP • [T] TIMEOUT';
+        else if (gameState === 'PRE_SNAP') help = selectedOffPlay && selectedOffPlay.type === 'PASS' ? 'PICK A PLAY (CLICK OR ITS KEY) • HOT ROUTE: [A/S/D/W/E] • [SPACE] SNAP • [T] TIMEOUT' : 'PICK A PLAY (CLICK OR ITS KEY: 1-0, R, Y, U...) • [SPACE] SNAP • [T] TIMEOUT';
         else help = 'ARROWS / DRAG TO RUN • [SPACE]/[F] JUKE • NO INPUT = AUTO-RUN';
         if (online && net.role) {
             const myTeam = mySide === 'HOME' ? userTeam : aiTeam;
@@ -9028,6 +9139,7 @@
         drawField();
         drawEntities();
         drawWeather();
+        drawKickMeter();
         updateWeatherChip();
 
         renderHUD(net.role === 'guest' ? guestHud : hudState);
