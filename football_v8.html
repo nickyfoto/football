@@ -3175,12 +3175,40 @@
     }
 
     // After a score: the scoring team kicks off (kickFrom 80 = free kick from own 20 after a safety)
-    function executeKickoff(kickFrom = 65) {
+    // `decided`: 'KICK' or 'ONSIDE' once the kicking team has chosen (a trailing team may declare an onside kick)
+    function executeKickoff(kickFrom = 65, decided) {
         clockRunning = false;
         if (otMaybeEnd()) return;
+        if (!decided && kickFrom === 65 && trailingBy(possession) > 0) {
+            // 2025 rules: no surprise onside kicks; the trailing team declares it
+            const behind = trailingBy(possession);
+            afterPlay(() => offerChoice('KICKOFF', 'KICKOFF', `DOWN ${behind} • ONSIDE KICKS ARE ALLOWED WHEN TRAILING`, [
+                { id: 'KICK', label: 'KICK IT DEEP', sub: 'NORMAL KICKOFF' },
+                { id: 'ONSIDE', label: 'ONSIDE KICK', sub: `~${Math.round(onsideOdds(possession) * 100)}% TO RECOVER` }
+            ], () => (aiWantsOnside(possession) ? 'ONSIDE' : 'KICK')));
+            return;
+        }
         possession = other(possession);
         isDefense = (gameMode === '1P' && possession === 'AWAY');
-        afterPlay(() => setupKickoff(kickFrom));
+        const onside = decided === 'ONSIDE';
+        afterPlay(() => setupKickoff(kickFrom, onside));
+    }
+    const trailingBy = (side) => (side === 'HOME' ? scoreAway - scoreHome : scoreHome - scoreAway);
+    // Recent NFL onside recovery rates are low (~10-20%); a good kicker helps a little
+    function onsideOdds(side) {
+        const k = sideTeam(side).roster.k;
+        return clamp(0.15 + (((k && k.r) || 74) - 74) * 0.004, 0.08, 0.24);
+    }
+    // The CPU goes onside when it needs the ball back and time is short for that
+    function aiWantsOnside(side) {
+        const behind = trailingBy(side);
+        if (behind <= 0 || quarter < 4) return false;
+        const scores = Math.ceil(behind / 8);
+        const to = timeouts[side] || 0;
+        if (gameClock <= 150 - to * 25) return true;                  // Little time, few timeouts: can't count on a stop
+        if (scores >= 2 && gameClock <= 330) return true;              // Two scores down late
+        if (scores >= 3 && gameClock <= 600) return true;
+        return false;
     }
 
     // Runs once the current play is over: end of quarter / two-minute warning, then whatever comes next
@@ -3308,7 +3336,7 @@
     //  KICKOFF (2025 NFL dynamic kickoff: coverage lines up at the receiving 40 and can't move
     //  until the ball lands; kicks into the end zone are touchbacks to the 35)
     // =====================================================================================
-    function setupKickoff(kickFrom = 65) {
+    function setupKickoff(kickFrom = 65, onside = false) {
         resetReplay();
         clockRestartOnReady = false;
         lastPlay = null;
@@ -3338,7 +3366,8 @@
             } else {
                 const x = 3 + (slot < 5 ? slot : slot + 1) * ((W - 6) / 10);
                 slot++;
-                defenders.push(makeEnt(info, info.pos, x, 40.5, dt, { role: 'HOLD' }));
+                // Onside: the cover team lines up next to the ball, ready to chase it
+                defenders.push(makeEnt(info, info.pos, x, onside ? kickFrom + 0.8 : 40.5, dt, { role: 'HOLD' }));
             }
         });
         controlledDefIndex = 2;
@@ -3349,13 +3378,35 @@
         offense = [];
         front.forEach((info, i) => {
             const x = 5 + i * ((W - 10) / 8);
-            offense.push(makeEnt(info, info.pos, x, i % 2 ? 33 : 31, ot, { role: 'HOLD' }));
+            // Onside: the hands team crowds up near the restraining line
+            offense.push(makeEnt(info, info.pos, x, onside ? kickFrom - (i % 2 ? 13 : 11.5) : (i % 2 ? 33 : 31), ot, { role: 'HOLD' }));
         });
-        offense.push(makeEnt(rr.wr1, 'KR', MID - 6, 4, ot, { role: 'KR' }));
-        offense.push(makeEnt(rr.rb, 'KR', MID + 6, 4, ot, { role: 'KR' }));
+        offense.push(makeEnt(rr.wr1, 'KR', MID - 6, onside ? kickFrom - 22 : 4, ot, { role: 'KR' }));
+        offense.push(makeEnt(rr.rb, 'KR', MID + 6, onside ? kickFrom - 22 : 4, ot, { role: 'KR' }));
         qb = null;
         player = null;
 
+        if (onside) {
+            // A squib off the turf toward the sideline: it has to go 10 yards before the kicking team can touch it
+            const side = Math.random() < 0.5 ? -1 : 1;
+            launchKick('onside', MID, kickFrom, clamp(MID + side * rand(6, 14), 4, W - 4), kickFrom - rand(10.5, 13.5), rand(1.0, 1.3));
+            ball.kind = 'onside';
+            ball.state = 'tee';
+            onsideKick = { kicking: other(possession) };
+            updateHUD();
+            camFocusY = kickFrom - 10;
+            camCut++;
+            pbp(other(possession), `${defTeam.name} line up for an ONSIDE KICK.`);
+            showBigMessage('ONSIDE KICK!', defTeam.p, () => {
+                gameState = 'KICKOFF_IN_AIR';
+                playFrame = 0;
+                ball.state = 'kick';
+                fx('whistle');
+                setTimeout(() => fx('kick'), 150);
+            }, 1400, `${defTeam.name} NEED THE BALL BACK`);
+            return;
+        }
+        onsideKick = null;
         // The kick: ~35% sail into the end zone, the rest come down in the landing zone (goal line to the 20)
         const kw = wxKickYards(-wxWindWith());
         const deep = Math.random() < clamp(0.35 + kw * 0.04, 0.05, 0.8);
@@ -3403,7 +3454,52 @@
         ball.spin += 0.35;
     }
 
+    // Onside kick: everyone converges on the bouncing ball for a moment, then someone comes up with it
+    let onsideKick = null;
+    function updateOnsideScrum() {
+        playFrame++;
+        const bx = ball.x;
+        const by = ball.y;
+        for (const e of [...offense, ...defenders]) { seek(e, bx + (e.x - bx) * 0.15, by + (e.y - by) * 0.15, 1, 0.5); integrate(e); }
+        ball.z = Math.abs(Math.sin(playFrame / 4)) * 0.5 * Math.max(0, 1 - playFrame / 40);
+        ball.x += Math.sin(playFrame / 7) * 0.05;
+        camFocusY = by;
+        if (playFrame < 45) return;
+        // Who has it?
+        const kick = onsideKick;
+        onsideKick = null;
+        const recovered = Math.random() < onsideOdds(kick.kicking);
+        const pool = recovered ? defenders : offense;
+        let who = pool[0];
+        for (const e of pool) if (dist(e, ball) < dist(who, ball)) who = e;
+        const spot = clamp(ball.y, 1, 99);
+        ball.state = 'held';
+        gameState = 'ANIMATING';
+        fx('whistle');
+        if (quarter >= 2) gameClock = Math.max(0, gameClock - 3);                // The scramble takes a few seconds
+        if (gameClock <= 0 && (quarter === 2 || quarter >= 4)) timeExpired = true;
+        updateHUD();
+        if (recovered) {
+            sfx.roar(0.2);
+            pbp(kick.kicking, `ONSIDE KICK RECOVERED by ${who.nm} (${sideTeam(kick.kicking).abbr}) at the ${spotText(100 - spot)}!`);
+            commentate('onside_got', { D: who.nm, T: sideTeam(kick.kicking).name });
+            markReplay();
+            executeTurnover(Math.round(100 - spot), 'ONSIDE KICK RECOVERED!');
+        } else {
+            pbp(possession, `Onside kick recovered by ${who.nm} (${getOffenseTeam().abbr}) at the ${spotText(spot)}.`);
+            commentate('onside_lost', { C: who.nm, T: getOffenseTeam().name });
+            showBigMessage('RECOVERED BY THE RECEIVING TEAM', getOffenseTeam().p, () => afterPlay(() => resetDrive(Math.round(spot))), 1500, `${who.nm} • BALL AT THE ${spotText(spot).toUpperCase()}`);
+        }
+    }
+
     function updateKickoff() {
+        if (ball.kind === 'onside') {
+            flyBall();
+            for (const e of [...offense, ...defenders]) { seek(e, ball.tx, ball.ty, e.tm === defTm() ? 0.95 : 0.8, 1); integrate(e); }
+            camFocusY = ball.y;
+            if (ball.t >= ball.T) { playFrame = 0; ball.state = 'loose'; gameState = 'ONSIDE_SCRUM'; }
+            return;
+        }
         flyBall();
         // Only the returners may move before the ball lands
         const rets = offense.filter(e => e.role === 'KR');
@@ -5018,6 +5114,9 @@
             case 'KICKOFF_IN_AIR':
                 updateKickoff();
                 return;
+            case 'ONSIDE_SCRUM':
+                updateOnsideScrum();
+                return;
             case 'PUNT_KICKED':
                 updatePunt();
                 return;
@@ -6493,6 +6592,7 @@
         lastPlay = null;
         if (id === 'GO') setupPreSnap();
         else if (id === 'PUNT') setupPunt();
+        else if (kind === 'KICKOFF') executeKickoff(65, id);
         else if (id === 'FG') {
             if (kind === 'FOURTH' && fgUnitRunoff()) {
                 if (timeouts[possession] > 0 && gameClock <= 20) {
@@ -7162,6 +7262,8 @@
         third: ['Moves the chains on third down.', 'Clutch conversion on third down.', 'Big third-down conversion there.'],
         drop: ['Dropped! {C} had it in his hands.', 'That should have been caught by {C}.'],
         downs: ['Stopped on fourth down! What a stand by the defense.', 'They gambled and lost. Turnover on downs.'],
+        onside_got: ['They got it! {D} comes up with the onside kick for {T}!', 'Onside kick recovered! {T} are still alive!'],
+        onside_lost: ['{C} secures it. That should just about do it.', 'The hands team does its job: {T} ball.'],
         good_call: ['{DEF} was the perfect call against that.', 'The defense was waiting for it: {DEF}.', 'Great call. {DEF} took that play away.'],
         bad_call: ['Wrong call: {DEF} left the door open for {G}.', '{DEF} guessed wrong, and the offense makes them pay with {G}.']
     };
