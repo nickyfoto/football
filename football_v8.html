@@ -3162,6 +3162,7 @@
 
     // Change of possession between plays (punt downed, turnover on downs, missed FG, fumble lost...)
     function executeTurnover(newLOS, msg) {
+        clockRestartOnReady = false;               // A change of possession stops the clock until the snap
         lastPlay = null;
         clockRunning = false;
         if (otMaybeEnd()) return;
@@ -3309,6 +3310,7 @@
     // =====================================================================================
     function setupKickoff(kickFrom = 65) {
         resetReplay();
+        clockRestartOnReady = false;
         lastPlay = null;
         gameState = 'ANIMATING';
         isReturn = true;
@@ -3941,6 +3943,7 @@
         timeouts[side]--;
         recoverAll(10);
         clockRunning = false;
+        clockRestartOnReady = false;                 // A timeout stops it until the snap
         playClock = 40;
         fx('whistle');
         updateHUD();
@@ -3974,7 +3977,8 @@
 
     // Accelerated clock: when the clock is running between plays, it runs off at the snap
     function preSnapRunoff() {
-        if (!clockRunning) return 0;
+        // After a penalty the clock restarts on the ready-for-play signal: the snap comes ~20 seconds later
+        if (!clockRunning) return clockRestartOnReady ? (hurryUp(possession) ? 12 : 20) : 0;
         const off = possession === 'HOME' ? scoreHome : scoreAway;
         const opp = possession === 'HOME' ? scoreAway : scoreHome;
         if (selectedOffPlay && selectedOffPlay.spike) return 7;        // Line up and spike it
@@ -3990,6 +3994,7 @@
         lastPlay = null;
         updateReviewHud();
         const runoff = preSnapRunoff();
+        clockRestartOnReady = false;
         if (runoff > 0) {
             const before = gameClock;
             gameClock -= runoff;
@@ -5056,8 +5061,10 @@
         fx('whistle');
         const oldLOS = lineOfScrimmage;
         lineOfScrimmage = lineOfScrimmage <= 10 ? lineOfScrimmage / 2 : lineOfScrimmage - 5;
-        pbp(possession, `Delay of game on ${getOffenseTeam().name}, ${Math.round(oldLOS - lineOfScrimmage)} yards.`);
-        showBigMessage('FLAG: DELAY OF GAME', '#facc15', () => setupPreSnap(), 1500, `${Math.round(oldLOS - lineOfScrimmage)} YARD PENALTY • REPLAY ${['1ST', '2ND', '3RD', '4TH'][Math.min(3, down - 1)]} DOWN`);
+        const runoff = penaltyClock(true, clockRunning);
+        pbp(possession, `Delay of game on ${getOffenseTeam().name}, ${Math.round(oldLOS - lineOfScrimmage)} yards${runoff ? ', 10-second runoff' : ''}.`);
+        updateHUD();
+        showBigMessage('FLAG: DELAY OF GAME', '#facc15', () => (timeExpired ? handleQuarterEnd(() => setupPreSnap()) : setupPreSnap()), 1500, `${Math.round(oldLOS - lineOfScrimmage)} YARD PENALTY • REPLAY ${['1ST', '2ND', '3RD', '4TH'][Math.min(3, down - 1)]} DOWN${runoff ? ' • ' + runoff : ''}`);
     }
 
     function updatePlay() {
@@ -5640,6 +5647,23 @@
     }
 
     // Pre-snap: false starts and the defense jumping offside kill the play before it starts
+    // A flag stops the clock (NFL rules). If it was running before the foul, it restarts on the referee's
+    // ready-for-play signal (about 20 seconds to the snap), except in the last 2:00 of the first half and the
+    // last 5:00 of the game, where it starts on the snap. In the final minute of a half an offensive foul with the
+    // clock running costs a 10-second runoff (so a team can't foul to stop the clock). Returns the runoff text.
+    let clockRestartOnReady = false;
+    function penaltyClock(offensiveFoul, wasRunning) {
+        const late = (quarter === 2 && gameClock <= 120) || (quarter >= 4 && gameClock <= 300);
+        clockRunning = false;
+        clockRestartOnReady = wasRunning && !late;
+        if (offensiveFoul && wasRunning && (quarter === 2 || quarter >= 4) && gameClock <= 60 && gameClock > 0 && !isOvertime) {
+            gameClock = Math.max(0, gameClock - 10);
+            if (gameClock <= 0) timeExpired = true;
+            return '10-SECOND RUNOFF';
+        }
+        return '';
+    }
+
     function preSnapFoul() {
         if (!penaltiesOn()) return false;
         const r = Math.random();
@@ -5665,8 +5689,10 @@
         const offSide = P.side === 'O' ? possession : other(possession);
         stats[offSide].pen++;
         stats[offSide].penYds += Math.round(Math.abs(lineOfScrimmage - old));
-        pbp(possession, `PENALTY: ${P.name}, ${whoText(who, P.side)}, ${Math.round(Math.abs(lineOfScrimmage - old))} yards.`);
-        showBigMessage(`FLAG: ${P.name}`, '#facc15', () => setupPreSnap(), 1700, `${whoText(who, P.side)} • ${sub}`);
+        const runoff = penaltyClock(P.side === 'O', clockRunning);
+        pbp(possession, `PENALTY: ${P.name}, ${whoText(who, P.side)}, ${Math.round(Math.abs(lineOfScrimmage - old))} yards${runoff ? ', 10-second runoff' : ''}.`);
+        updateHUD();
+        showBigMessage(`FLAG: ${P.name}`, '#facc15', () => (timeExpired ? handleQuarterEnd(() => setupPreSnap()) : setupPreSnap()), 1700, `${whoText(who, P.side)} • ${sub}${runoff ? ' • ' + runoff : ''}`);
         return true;
     }
 
@@ -5774,7 +5800,8 @@
         undoPlayStats();
         if (ball.state === 'air') { ball.state = 'loose'; ball.vx *= 0.4; ball.vy *= 0.4; ball.vz = 0.05; }
         gameState = 'ANIMATING';
-        clockRunning = !((quarter === 2 && gameClock <= 120) || (quarter >= 4 && gameClock <= 300));
+        // The flag stops the clock; an incompletion, score or turnover would have stopped it anyway
+        const runoff = penaltyClock(P.side === 'O', kind === 'tackle' || kind === 'fumbleKept');
         if (P.side === 'D' && timeExpired) timeExpired = false; // A half can't end on a defensive foul: untimed down
         fx('whistle');
         lineOfScrimmage = acc.los;
@@ -5783,8 +5810,9 @@
         firstDownLine = acc.fdl;
         const wiped = kind === 'td' ? 'TOUCHDOWN WIPED OUT' : (kind === 'int' ? 'INTERCEPTION WIPED OUT' : (kind === 'fumbleLost' ? 'FUMBLE WIPED OUT' : ''));
         const sub = P.side === 'O' ? `${yds} YARDS • REPLAY ${DOWN_TXT[Math.min(3, down - 1)]} DOWN` : (P.spot ? `SPOT FOUL • ${yds} YARDS • FIRST DOWN` : `${yds} YARDS${P.auto ? ' • AUTOMATIC FIRST DOWN' : ''}`);
-        pbp(possession, `PENALTY: ${P.name}, ${whoText(f.who, P.side)}, ${yds} yards${wiped ? ' (' + wiped.toLowerCase() + ')' : ''}.`);
-        showBigMessage(`FLAG: ${P.name}`, '#facc15', () => afterPlay(() => checkFourthDownOrNextPlay()), 2000, `${whoText(f.who, P.side)} • ${wiped ? wiped + ' • ' : ''}${sub}`);
+        pbp(possession, `PENALTY: ${P.name}, ${whoText(f.who, P.side)}, ${yds} yards${wiped ? ' (' + wiped.toLowerCase() + ')' : ''}${runoff ? ', 10-second runoff' : ''}.`);
+        updateHUD();
+        showBigMessage(`FLAG: ${P.name}`, '#facc15', () => afterPlay(() => checkFourthDownOrNextPlay()), 2000, `${whoText(f.who, P.side)} • ${wiped ? wiped + ' • ' : ''}${sub}${runoff ? ' • ' + runoff : ''}`);
         return true;
     }
 
@@ -6218,6 +6246,7 @@
         down = 1;
         firstDownLine = pf.pending.fdl;
         stats[side].firstDowns++;
+        penaltyClock(false, clockRunning);
         fx('whistle');
         pbp(side, `PENALTY: ${pf.P.name}, ${whoText(pf.who, 'D')}, ${pf.yds} yards tacked on.`);
         showBigMessage(`FLAG: ${pf.P.name}`, '#facc15', () => afterPlay(() => checkFourthDownOrNextPlay()), 1900, `${whoText(pf.who, 'D')} • ${pf.yds} YARDS TACKED ON • FIRST DOWN`);
