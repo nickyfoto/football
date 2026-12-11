@@ -7409,7 +7409,10 @@
         ['dl', 0], ['dl', 1], ['dl', 2], ['dl', 3], ['lb', 0], ['lb', 1], ['lb', 2], ['db', 0], ['db', 1], ['db', 2], ['db', 3]];
     const IR_GET = (o, key, i) => (o ? (i === undefined ? o[key] : (o[key] || [])[i]) : undefined);
     const injKey = (abbr, p) => `${abbr}:${p.no}:${p.nm}`;
+    // Super Bowl week: everybody plays. Carry-over injuries don't apply to either team (or to the sim)
+    const superBowlWeek = () => !!(season && season.phase === 'playoffs' && season.playoffs && season.playoffs.round === 3);
     function seasonHurt(abbr, p) {
+        if (superBowlWeek()) return false;
         return !!(season && season.injuries && p && season.injuries[injKey(abbr, p)]);
     }
     // How long he's out: most injuries cost a week or few; a few knees end the season
@@ -7482,7 +7485,7 @@
     }
     // Before kickoff: players still hurt from earlier weeks are inactive
     function applySeasonInjuriesToGame() {
-        if (!season || !season.injuries) return;
+        if (!season || !season.injuries || superBowlWeek()) return;
         for (const n of Object.values(season.injuries)) {
             if (n.abbr !== userTeam.abbr && n.abbr !== aiTeam.abbr) continue;
             injuries[`${n.abbr}:${n.no}:${n.nm}`] = { kind: n.kind, back: Infinity, out: true, pre: true, side: n.abbr === userTeam.abbr ? 'HOME' : 'AWAY', no: n.no, nm: n.nm, pos: n.pos };
@@ -7803,8 +7806,9 @@
                 .sort((a, b) => (a.abbr === season.team ? 0 : 1) - (b.abbr === season.team ? 0 : 1) || b.weeks - a.weeks);
             const box = el('div', 'season-section');
             box.appendChild(el('div', 'season-section-title', 'INJURY REPORT'));
-            if (!list.length) box.appendChild(el('div', 'season-next-label', 'Everyone healthy.'));
-            for (const n of list) {
+            if (superBowlWeek()) box.appendChild(el('div', 'season-next-label', 'Super Bowl week: everyone is healthy and ready to go.'));
+            else if (!list.length) box.appendChild(el('div', 'season-next-label', 'Everyone healthy.'));
+            if (!superBowlWeek()) for (const n of list) {
                 const out = (n.seasonEnding || n.weeks >= 99) ? 'OUT FOR THE SEASON' : `OUT ${n.weeks} WEEK${n.weeks === 1 ? '' : 'S'}`;
                 box.appendChild(el('div', 'inj-row' + (n.abbr === season.team ? ' mine' : ''), `${n.abbr} #${n.no} ${n.nm} (${n.pos}) • ${n.kind.toUpperCase()} • ${out}`));
             }
