@@ -341,6 +341,29 @@
         .stat-table th { color: #facc15; font-weight: 500; text-align: right; padding: 2px 6px; border-bottom: 1px solid #334155; }
         .stat-table td { text-align: right; padding: 2px 6px; border-bottom: 1px solid rgba(51,65,85,0.5); }
         .stat-table .stat-name { text-align: left; }
+        .stat-table tr.mine td { color: #facc15; }
+        .stat-table th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+        .stat-table th.sorted, .stat-table td.sorted { color: #fde68a; }
+        .stat-table td .rank { color: #64748b; }
+        .table-scroll { overflow-x: auto; }
+        .team-stats td, .game-log td { white-space: nowrap; }
+        .team-stats .chip-badge, .box-team .chip-badge { display: inline-block; vertical-align: middle; margin: 0; }
+        .team-stats td.stat-name { padding-right: 14px; }
+        .game-log tr.clickable { cursor: pointer; }
+        .game-log tr.clickable:hover td { background: rgba(51,65,85,0.5); }
+        .game-log tr.win td:nth-child(3) { color: #4ade80; }
+        .game-log tr.loss td:nth-child(3) { color: #f87171; }
+        .section-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+        .section-head .season-section-title { margin-bottom: 0; }
+        .score-cell.clickable { cursor: pointer; }
+        .score-cell.clickable:hover { border-color: #facc15; }
+        .box-detail { background: rgba(2,6,23,0.85); border: 1px solid #475569; border-radius: 8px; padding: 8px 10px; margin: 6px 0; text-align: left; white-space: normal; }
+        .box-title { color: #fff; font-weight: 700; margin-bottom: 4px; }
+        .box-team { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 0.75rem; color: #e2e8f0; margin-top: 4px; }
+        .box-team.mine { color: #facc15; }
+        .box-abbr { font-weight: 700; }
+        .box-top { font-size: 0.7rem; color: #94a3b8; margin: 2px 0 4px 26px; }
+        .box-full { font-size: 0.68rem; color: #cbd5e1; white-space: pre-wrap; margin: 6px 0 0; font-family: 'Oswald', sans-serif; }
 
         #mobile-instruction { font-size: 11px; letter-spacing: 0.05em; padding: 5px 8px; background: rgba(0,0,0,0.6); color: #fff; text-align: center; }
     </style>
@@ -7615,7 +7638,7 @@
             if (!g.played && !g.boxed) { simInjuries(g.h); simInjuries(g.a); }
             g.boxed = true;
         }
-        season.lastResults = games.map(g => ({ h: g.h, a: g.a, hs: g.hs, as: g.as }));
+        season.lastResults = games.map(g => ({ h: g.h, a: g.a, hs: g.hs, as: g.as, box: g.box, boxText: g.boxText }));
         season.lastLabel = playoff ? ROUND_NAMES[season.playoffs.round] : `WEEK ${season.week + 1}`;
         if (!playoff) {
             season.week++;
@@ -7666,6 +7689,7 @@
         else { g.as = scoreHome; g.hs = scoreAway; }
         g.played = true;
         recordPlayedStats();
+        recordPlayedBox(g);
         completeWeek();          // Heals last week's injuries first...
         carryOverGameInjuries(); // ...then this game's injuries start counting
         saveSeason();
@@ -7820,12 +7844,16 @@
             const box = el('div', 'season-section');
             box.appendChild(el('div', 'season-section-title', `${season.lastLabel || 'LAST WEEK'} SCORES`));
             const grid = el('div', 'score-grid');
+            const detail = el('div', 'box-holder');
             for (const r of season.lastResults) {
-                const cell = el('div', 'score-cell' + (r.h === season.team || r.a === season.team ? ' mine' : ''));
+                const cell = el('div', 'score-cell clickable' + (r.h === season.team || r.a === season.team ? ' mine' : ''));
                 cell.textContent = `${r.a} ${r.as} @ ${r.h} ${r.hs}`;
+                cell.title = 'Box score';
+                cell.addEventListener('click', () => { detail.textContent = ''; if (detail.dataset.g !== `${r.a}@${r.h}`) { detail.appendChild(boxDetail(r)); detail.dataset.g = `${r.a}@${r.h}`; } else detail.dataset.g = ''; });
                 grid.appendChild(cell);
             }
             box.appendChild(grid);
+            box.appendChild(detail);
             seasonContent.appendChild(box);
         }
 
@@ -7934,7 +7962,9 @@
         }
         return season.players[key];
     }
+    let skipPlayerStats = false;              // Playoff box scores don't count toward season player stats
     function addLine(abbr, info, line) {
+        if (skipPlayerStats) return;
         const p = seasonPlayer(abbr, info);
         for (const f of STAT_FIELDS) p[f] += Math.round(line[f] || 0);
         p.gp++;
@@ -7965,9 +7995,10 @@
     }
     // A simulated game: build plausible individual lines from the final score
     function recordSimStats(g) {
-        if (season.phase !== 'regular') return;
+        skipPlayerStats = season.phase !== 'regular';
         const sides = [[g.h, g.hs, g.a], [g.a, g.as, g.h]];
         const ints = {};
+        const box = {};
         for (const [abbr, pts] of sides) {
             const r = healthyRoster(abbr);
             const tds = Math.max(0, Math.round(pts / 7 * 0.82)); // ~2.5 TDs a game; the rest is field goals
@@ -7982,6 +8013,9 @@
             ints[abbr] = int;
             const rushAtt = clamp(Math.round(25 + gauss() * 5), 12, 40);
             const rushYds = Math.max(15, Math.round(rushAtt * (4.3 + gauss() * 0.9)));
+            const fum = poisson(0.45);
+            box[abbr] = { pass: passYds, rush: rushYds, att, cmp, rushAtt, tos: int + fum, sacked: 0,
+                fd: Math.max(5, Math.round((passYds + rushYds) / 17 + gauss() * 1.5)), top: {} };
             addLine(abbr, r.qb, { pass: passYds, att, cmp, passTD, int, rush: Math.round(rushYds * 0.12), rushAtt: Math.round(rushAtt * 0.12), rushTD: qbRushTD });
             // The lead back gets most of it; his backup takes his turns in the rotation
             const dep = teamByAbbr(abbr).depth || {};
@@ -8000,9 +8034,12 @@
             for (let k = 0; k < passTD; k++) rtd[pickWeighted([0.32, 0.22, 0.12, 0.24, 0.1])]++;
             tgt.forEach((p, i) => {
                 const line = { rec: yds[i], recs: recs[i], recTD: rtd[i] };
-                if (p === r.rb) { const rp = seasonPlayer(abbr, p); rp.rec += line.rec; rp.recs += line.recs; rp.recTD += line.recTD; }
+                if (p === r.rb) { if (!skipPlayerStats) { const rp = seasonPlayer(abbr, p); rp.rec += line.rec; rp.recs += line.recs; rp.recTD += line.recTD; } }
                 else addLine(abbr, p, line);
             });
+            const bestRec = yds.indexOf(Math.max(...yds));
+            box[abbr].top = { pass: `${r.qb.nm} ${cmp}/${att}, ${passYds} yds, ${passTD} TD`, rush: `${r.rb.nm} ${Math.round(rushAtt * 0.7 * rbShare)}-${Math.round(rushYds * 0.72 * rbShare)}, ${rushTD - rb2TD} TD`,
+                rec: tgt[bestRec] ? `${tgt[bestRec].nm} ${recs[bestRec]}-${yds[bestRec]}, ${rtd[bestRec]} TD` : '' };
         }
         // Defense: sacks, interceptions (the other team's INTs thrown) and tackles
         for (const [abbr, , opp] of sides) {
@@ -8014,10 +8051,45 @@
             const tklW = [3, 3, 3, 3, 6, 8, 6, 4, 4, 4, 6, ...dlSubs.map(() => 1.3)];
             const lines = defs.map(() => ({ tkl: 0, sacks: 0, defInt: 0 }));
             const sacks = poisson(2.4);
+            if (box[opp]) box[opp].sacked = sacks;
             for (let k = 0; k < sacks; k++) lines[pickWeighted(sackW)].sacks++;
             for (let k = 0; k < (ints[opp] || 0); k++) lines[pickWeighted([0.3, 0.3, 0.3, 0.3, 0.6, 0.8, 0.6, 2, 2, 1.5, 2.2, ...dlSubs.map(() => 0.05)])].defInt++;
             split(clamp(Math.round(58 + gauss() * 8), 40, 80), tklW).forEach((n, i) => { lines[i].tkl = n; });
             defs.forEach((p, i) => addLine(abbr, p, lines[i]));
+        }
+        skipPlayerStats = false;
+        recordGameBox(g, box);
+    }
+    // A game the user played: the engine's real team lines and top performers
+    function recordPlayedBox(g) {
+        const box = {};
+        for (const side of ['HOME', 'AWAY']) {
+            const t = sideTeam(side);
+            const s = stats[side];
+            const mine = Object.values(stats.leaders).filter(l => l.abbr === t.abbr);
+            const best = (f) => mine.filter(l => l[f] > 0).sort((a, b) => b[f] - a[f])[0];
+            const P = best('pass');
+            const R = best('rush');
+            const C = best('rec');
+            box[t.abbr] = { pass: s.passYds, rush: s.rushYds, att: s.att, cmp: s.comp, rushAtt: mine.reduce((a, l) => a + (l.rushAtt || 0), 0), tos: s.tos, sacked: s.sacks, fd: s.firstDowns,
+                top: { pass: P ? `${P.nm} ${P.cmp}/${P.att}, ${P.pass} yds, ${P.passTD} TD` : '', rush: R ? `${R.nm} ${R.rushAtt}-${R.rush}, ${R.rushTD} TD` : '', rec: C ? `${C.nm} ${C.recs}-${C.rec}, ${C.recTD} TD` : '' } };
+        }
+        g.boxText = boxScoreText();
+        recordGameBox(g, box);
+    }
+    // Keep the game's box score, and add regular-season games to each team's season stats
+    function recordGameBox(g, box) {
+        g.box = box;
+        if (season.phase !== 'regular') return;
+        if (!season.teamStats) season.teamStats = {};
+        for (const [me, opp, pf, pa] of [[g.h, g.a, g.hs, g.as], [g.a, g.h, g.as, g.hs]]) {
+            const b = box[me];
+            const o = box[opp];
+            if (!b || !o) continue;
+            const T = season.teamStats[me] || (season.teamStats[me] = { gp: 0, pf: 0, pa: 0, pass: 0, rush: 0, att: 0, cmp: 0, rushAtt: 0, fd: 0, tos: 0, sacked: 0, passAllowed: 0, rushAllowed: 0, take: 0, sacks: 0 });
+            T.gp++; T.pf += pf; T.pa += pa;
+            T.pass += b.pass; T.rush += b.rush; T.att += b.att; T.cmp += b.cmp; T.rushAtt += b.rushAtt; T.fd += b.fd; T.tos += b.tos; T.sacked += b.sacked;
+            T.passAllowed += o.pass; T.rushAllowed += o.rush; T.take += o.tos; T.sacks += o.sacked;
         }
     }
 
@@ -8026,8 +8098,15 @@
         const all = Object.values(season.players || {});
         if (!all.length) return;
         const box = el('div', 'season-section');
-        box.appendChild(el('div', 'season-section-title', 'LEAGUE LEADERS (REGULAR SEASON)'));
+        const head = el('div', 'section-head');
+        head.appendChild(el('div', 'season-section-title', `LEAGUE LEADERS (REGULAR SEASON${leaderMode === 'pg' ? ', PER GAME' : ''})`));
+        head.appendChild(modeToggle(leaderMode, (m) => { leaderMode = m; showSeasonHubKeepScroll(); }));
+        box.appendChild(head);
         const grid = el('div', 'leader-grid');
+        // Per game needs enough games to qualify (half the most any team has played)
+        const maxGp = Math.max(1, ...Object.values(season.teamStats || {}).map(t => t.gp));
+        const val = (p, f) => (leaderMode === 'pg' ? p[f] / Math.max(1, p.gp) : p[f]);
+        const qual = (p) => leaderMode !== 'pg' || p.gp >= Math.max(1, Math.round(maxGp * 0.5));
         const cats = [
             ['PASSING YARDS', 'pass'], ['PASSING TD', 'passTD'], ['RUSHING YARDS', 'rush'], ['RUSHING TD', 'rushTD'],
             ['RECEIVING YARDS', 'rec'], ['RECEPTIONS', 'recs'], ['SACKS', 'sacks'], ['INTERCEPTIONS', 'defInt'], ['TACKLES', 'tkl']
@@ -8035,12 +8114,12 @@
         for (const [label, f] of cats) {
             const col = el('div', 'leader-col');
             col.appendChild(el('div', 'div-title', label));
-            all.filter(p => p[f] > 0).sort((a, b) => b[f] - a[f]).slice(0, 5).forEach((p, i) => {
+            all.filter(p => p[f] > 0 && qual(p)).sort((a, b) => val(b, f) - val(a, f)).slice(0, 5).forEach((p, i) => {
                 const row = el('div', 'leader-row' + (p.team === season.team ? ' mine' : ''));
                 row.appendChild(el('span', 'leader-rank', String(i + 1)));
                 row.appendChild(badgeImg(teamByAbbr(p.team), 16, 'chip-badge'));
                 row.appendChild(el('span', 'leader-name', `${p.nm}`));
-                row.appendChild(el('span', 'leader-val', String(p[f])));
+                row.appendChild(el('span', 'leader-val', leaderMode === 'pg' ? val(p, f).toFixed(1) : String(p[f])));
                 col.appendChild(row);
             });
             grid.appendChild(col);
@@ -8068,15 +8147,150 @@
             team.appendChild(t);
         };
         const avg = (a, b) => (b ? (a / b).toFixed(1) : '0.0');
-        table('PASSING', [['CMP', p => p.cmp], ['ATT', p => p.att], ['PCT', p => (p.att ? (100 * p.cmp / p.att).toFixed(1) : '0.0')], ['YDS', p => p.pass], ['TD', p => p.passTD], ['INT', p => p.int]],
+        const pg = (v, p) => (v / Math.max(1, p.gp)).toFixed(1);
+        table('PASSING', [['G', p => p.gp], ['CMP', p => p.cmp], ['ATT', p => p.att], ['PCT', p => (p.att ? (100 * p.cmp / p.att).toFixed(1) : '0.0')], ['YDS', p => p.pass], ['YDS/G', p => pg(p.pass, p)], ['TD', p => p.passTD], ['INT', p => p.int]],
             mine.filter(p => p.att > 0).sort((a, b) => b.pass - a.pass));
-        table('RUSHING', [['ATT', p => p.rushAtt], ['YDS', p => p.rush], ['AVG', p => avg(p.rush, p.rushAtt)], ['TD', p => p.rushTD]],
+        table('RUSHING', [['G', p => p.gp], ['ATT', p => p.rushAtt], ['YDS', p => p.rush], ['AVG', p => avg(p.rush, p.rushAtt)], ['YDS/G', p => pg(p.rush, p)], ['TD', p => p.rushTD]],
             mine.filter(p => p.rushAtt > 0).sort((a, b) => b.rush - a.rush).slice(0, 5));
-        table('RECEIVING', [['REC', p => p.recs], ['YDS', p => p.rec], ['AVG', p => avg(p.rec, p.recs)], ['TD', p => p.recTD]],
+        table('RECEIVING', [['G', p => p.gp], ['REC', p => p.recs], ['YDS', p => p.rec], ['AVG', p => avg(p.rec, p.recs)], ['YDS/G', p => pg(p.rec, p)], ['TD', p => p.recTD]],
             mine.filter(p => p.recs > 0).sort((a, b) => b.rec - a.rec).slice(0, 6));
-        table('DEFENSE', [['TKL', p => p.tkl], ['SACK', p => p.sacks], ['INT', p => p.defInt]],
+        table('DEFENSE', [['G', p => p.gp], ['TKL', p => p.tkl], ['TKL/G', p => pg(p.tkl, p)], ['SACK', p => p.sacks], ['INT', p => p.defInt]],
             mine.filter(p => p.tkl + p.sacks + p.defInt > 0).sort((a, b) => (b.tkl + b.sacks * 5 + b.defInt * 5) - (a.tkl + a.sacks * 5 + a.defInt * 5)).slice(0, 8));
         seasonContent.appendChild(team);
+        renderTeamStats();
+        renderGameLog();
+    }
+
+    // --- Team stats (all 32), your game log, and box scores ---
+    let leaderMode = 'tot';
+    let teamStatMode = 'pg';
+    let teamStatSort = 'pf';
+    let teamStatAsc = false;
+    function showSeasonHubKeepScroll() {
+        const y = overlaySeason.scrollTop;
+        showSeasonHub();
+        overlaySeason.scrollTop = y;
+    }
+    function modeToggle(mode, set) {
+        const wrap = el('div', 'opt-group');
+        for (const [m, label] of [['tot', 'SEASON TOTALS'], ['pg', 'PER GAME']]) {
+            const b = el('button', 'opt-btn' + (mode === m ? ' on' : ''), label);
+            b.addEventListener('click', () => set(m));
+            wrap.appendChild(b);
+        }
+        return wrap;
+    }
+    const TEAM_COLS = [
+        ['GP', 'gp', true], ['PTS', 'pf'], ['OPP', 'pa', false, true], ['YDS', (t) => t.pass + t.rush], ['PASS', 'pass'], ['RUSH', 'rush'],
+        ['1ST', 'fd'], ['OPP YDS', (t) => t.passAllowed + t.rushAllowed, false, true], ['OPP PASS', 'passAllowed', false, true], ['OPP RUSH', 'rushAllowed', false, true],
+        ['TO', 'tos', false, true], ['TAKE', 'take'], ['+/-', (t) => t.take - t.tos, true], ['SACKS', 'sacks'], ['SACKED', 'sacked', false, true]
+    ];
+    function renderTeamStats() {
+        const T = season.teamStats || {};
+        const teams = Object.keys(T);
+        if (!teams.length) return;
+        const box = el('div', 'season-section');
+        const head = el('div', 'section-head');
+        head.appendChild(el('div', 'season-section-title', `TEAM STATS (REGULAR SEASON${teamStatMode === 'pg' ? ', PER GAME' : ', TOTALS'})`));
+        head.appendChild(modeToggle(teamStatMode, (m) => { teamStatMode = m; showSeasonHubKeepScroll(); }));
+        box.appendChild(head);
+        const raw = (t, k) => (typeof k === 'function' ? k(t) : t[k]);
+        // GP and +/- stay totals; everything else per game in per-game mode
+        const shown = (t, c) => (teamStatMode === 'pg' && !c[2] ? raw(t, c[1]) / Math.max(1, t.gp) : raw(t, c[1]));
+        const sortCol = TEAM_COLS.find(c => c[0] === teamStatSort) || TEAM_COLS[1];
+        const rows = teams.sort((a, b) => (teamStatAsc ? 1 : -1) * (shown(T[a], sortCol) - shown(T[b], sortCol)));
+        const scroller = el('div', 'table-scroll');
+        const t = el('table', 'stat-table team-stats');
+        const hr = el('tr');
+        hr.appendChild(el('th', 'stat-name', 'TEAM'));
+        for (const c of TEAM_COLS) {
+            const th = el('th', 'sortable' + (c === sortCol ? ' sorted' : ''), c[0] + (c === sortCol ? (teamStatAsc ? ' ▲' : ' ▼') : ''));
+            th.title = c[3] ? 'Lower is better' : 'Higher is better';
+            th.addEventListener('click', () => {
+                if (teamStatSort === c[0]) teamStatAsc = !teamStatAsc;
+                else { teamStatSort = c[0]; teamStatAsc = !!c[3]; }   // Defense columns: best (lowest) first
+                showSeasonHubKeepScroll();
+            });
+            hr.appendChild(th);
+        }
+        t.appendChild(hr);
+        const st = computeStandings();
+        rows.forEach((abbr, i) => {
+            const tr = el('tr', abbr === season.team ? 'mine' : '');
+            const name = el('td', 'stat-name');
+            name.appendChild(el('span', 'rank', `${i + 1}. `));
+            name.appendChild(badgeImg(teamByAbbr(abbr), 16, 'chip-badge'));
+            name.appendChild(document.createTextNode(` ${abbr} ${st[abbr] ? recordText(st[abbr]) : ''}`));
+            tr.appendChild(name);
+            for (const c of TEAM_COLS) {
+                const v = shown(T[abbr], c);
+                const txt = teamStatMode === 'pg' && !c[2] ? v.toFixed(1) : String(Math.round(v));
+                tr.appendChild(el('td', c === sortCol ? 'sorted' : '', c[0] === '+/-' && v > 0 ? '+' + txt : txt));
+            }
+            t.appendChild(tr);
+        });
+        scroller.appendChild(t);
+        box.appendChild(scroller);
+        seasonContent.appendChild(box);
+    }
+    // One game's box score: both teams' lines and top performers (the full engine line for games you played)
+    function boxDetail(g) {
+        const d = el('div', 'box-detail');
+        d.appendChild(el('div', 'box-title', `${teamByAbbr(g.a).name} ${g.as} @ ${teamByAbbr(g.h).name} ${g.hs}`));
+        if (!g.box) { d.appendChild(el('div', 'box-line', 'No box score for this game.')); return d; }
+        for (const abbr of [g.a, g.h]) {
+            const b = g.box[abbr];
+            if (!b) continue;
+            const row = el('div', 'box-team' + (abbr === season.team ? ' mine' : ''));
+            row.appendChild(badgeImg(teamByAbbr(abbr), 18, 'chip-badge'));
+            row.appendChild(el('span', 'box-abbr', abbr));
+            row.appendChild(el('span', 'box-line', `${b.pass + b.rush} YDS (${b.pass} PASS, ${b.rush} RUSH) • ${b.cmp}/${b.att} • ${b.rushAtt} RUSHES • ${b.fd} 1ST DOWNS • ${b.tos} TO • SACKED ${b.sacked}x`));
+            d.appendChild(row);
+            if (b.top) d.appendChild(el('div', 'box-top', [b.top.pass && `PASS: ${b.top.pass}`, b.top.rush && `RUSH: ${b.top.rush}`, b.top.rec && `REC: ${b.top.rec}`].filter(Boolean).join(' • ')));
+        }
+        return d;
+    }
+    function renderGameLog() {
+        const games = [];
+        season.weeks.forEach((wk, i) => wk.forEach(g => { if (g.hs !== null && (g.h === season.team || g.a === season.team)) games.push([`WK ${i + 1}`, g]); }));
+        if (season.playoffs) season.playoffs.rounds.forEach((rd, i) => rd.forEach(g => { if (g.hs !== null && (g.h === season.team || g.a === season.team)) games.push([['WC', 'DIV', 'CONF', 'SB'][i], g]); }));
+        if (!games.length) return;
+        const box = el('div', 'season-section');
+        box.appendChild(el('div', 'season-section-title', `${teamByAbbr(season.team).name} GAME LOG • CLICK A GAME FOR ITS BOX SCORE`));
+        const scroller = el('div', 'table-scroll');
+        const t = el('table', 'stat-table game-log');
+        const hr = el('tr');
+        for (const h of ['', 'OPP', 'RESULT', 'YDS', 'PASS', 'RUSH', '1ST', 'TO', 'OPP YDS', 'TOP PERFORMER']) hr.appendChild(el('th', h === 'OPP' || h === 'TOP PERFORMER' || h === 'RESULT' ? 'stat-name' : '', h));
+        t.appendChild(hr);
+        for (const [label, g] of games) {
+            const home = g.h === season.team;
+            const opp = home ? g.a : g.h;
+            const me = home ? g.hs : g.as;
+            const them = home ? g.as : g.hs;
+            const b = g.box ? g.box[season.team] : null;
+            const o = g.box ? g.box[opp] : null;
+            const tr = el('tr', 'clickable ' + (me > them ? 'win' : (me < them ? 'loss' : '')));
+            const cells = [label, `${g.neutral ? 'vs' : (home ? 'vs' : '@')} ${opp}`, `${me > them ? 'W' : (me < them ? 'L' : 'T')} ${me}-${them}`,
+                b ? b.pass + b.rush : '-', b ? b.pass : '-', b ? b.rush : '-', b ? b.fd : '-', b ? b.tos : '-', o ? o.pass + o.rush : '-',
+                b && b.top ? (b.top.pass || '').split(',').slice(0, 2).join(',') : ''];
+            cells.forEach((c, i) => tr.appendChild(el('td', i === 1 || i === 2 || i === 9 ? 'stat-name' : '', String(c))));
+            const detailRow = el('tr', 'box-row hidden');
+            const td = el('td');
+            td.colSpan = 10;
+            detailRow.appendChild(td);
+            tr.addEventListener('click', () => {
+                if (!td.firstChild) {
+                    td.appendChild(boxDetail(g));
+                    if (g.boxText) td.firstChild.appendChild(el('pre', 'box-full', g.boxText));
+                }
+                detailRow.classList.toggle('hidden');
+            });
+            t.appendChild(tr);
+            t.appendChild(detailRow);
+        }
+        scroller.appendChild(t);
+        box.appendChild(scroller);
+        seasonContent.appendChild(box);
     }
 
     // =====================================================================================
