@@ -7730,6 +7730,7 @@
         if (!season) season = loadSeason();
         if (!season) { overlayMenu.classList.remove('hidden'); return; }
         applyFranchise(season);
+        if (backfillBoxes()) saveSeason();
         if (season.phase !== 'regular' && !season.awards) season.awards = computeAwards();
         gameState = 'MENU';
         hud.style.display = 'none';
@@ -7994,8 +7995,9 @@
         return weights.length - 1;
     }
     // A simulated game: build plausible individual lines from the final score
-    function recordSimStats(g) {
-        skipPlayerStats = season.phase !== 'regular';
+    // backfill: 'reg' or 'post' = rebuilding a box score for an older game (team stats only, players already counted)
+    function recordSimStats(g, backfill) {
+        skipPlayerStats = !!backfill || season.phase !== 'regular';
         const sides = [[g.h, g.hs, g.a], [g.a, g.as, g.h]];
         const ints = {};
         const box = {};
@@ -8058,7 +8060,7 @@
             defs.forEach((p, i) => addLine(abbr, p, lines[i]));
         }
         skipPlayerStats = false;
-        recordGameBox(g, box);
+        recordGameBox(g, box, backfill ? backfill === 'reg' : undefined);
     }
     // A game the user played: the engine's real team lines and top performers
     function recordPlayedBox(g) {
@@ -8077,10 +8079,37 @@
         g.boxText = boxScoreText();
         recordGameBox(g, box);
     }
+    // Seasons saved before box scores existed: rebuild the missing ones from each final score (team stats only;
+    // player stats were already being kept). Games you played get an estimated line, marked as such.
+    function backfillBoxes() {
+        if (!season || !season.weeks) return false;
+        let added = 0;
+        season.weeks.forEach((wk) => wk.forEach((g) => {
+            if (g.hs === null || g.box) return;
+            recordSimStats(g, 'reg');
+            if (g.played) g.boxEst = true;
+            added++;
+        }));
+        if (season.playoffs) season.playoffs.rounds.forEach((rd) => rd.forEach((g) => {
+            if (g.hs === null || g.box) return;
+            recordSimStats(g, 'post');
+            if (g.played) g.boxEst = true;
+            added++;
+        }));
+        if (added && season.lastResults) {
+            const all = season.weeks.flat().concat(season.playoffs ? season.playoffs.rounds.flat() : []);
+            for (const r of season.lastResults) {
+                if (r.box) continue;
+                const g = all.find(x => x.h === r.h && x.a === r.a && x.hs === r.hs && x.as === r.as);
+                if (g) { r.box = g.box; r.boxEst = g.boxEst; }
+            }
+        }
+        return added > 0;
+    }
     // Keep the game's box score, and add regular-season games to each team's season stats
-    function recordGameBox(g, box) {
+    function recordGameBox(g, box, regular = season.phase === 'regular') {
         g.box = box;
-        if (season.phase !== 'regular') return;
+        if (!regular) return;
         if (!season.teamStats) season.teamStats = {};
         for (const [me, opp, pf, pa] of [[g.h, g.a, g.hs, g.as], [g.a, g.h, g.as, g.hs]]) {
             const b = box[me];
@@ -8238,6 +8267,7 @@
         const d = el('div', 'box-detail');
         d.appendChild(el('div', 'box-title', `${teamByAbbr(g.a).name} ${g.as} @ ${teamByAbbr(g.h).name} ${g.hs}`));
         if (!g.box) { d.appendChild(el('div', 'box-line', 'No box score for this game.')); return d; }
+        if (g.boxEst) d.appendChild(el('div', 'box-top', 'Estimated from the final score (played before box scores were kept).'));
         for (const abbr of [g.a, g.h]) {
             const b = g.box[abbr];
             if (!b) continue;
