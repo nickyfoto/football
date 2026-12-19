@@ -1,6 +1,9 @@
 // Builds dist/ for the Cloudflare deploy (football.macworks.dev).
 // Copies every *.html page and adds the Cloudflare Web Analytics beacon to
 // each game page. index.html only redirects, so it is left without one.
+// Also writes a _redirects file so Cloudflare sends / straight to the game.
+// index.html redirects in the browser, which makes the site its own referrer:
+// Web Analytics then counts no visit and loses where the visitor came from.
 // The source files are not changed, so the GitHub Pages copy is not tracked.
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
@@ -22,3 +25,9 @@ for (const file of readdirSync(".").filter((name) => name.endsWith(".html"))) {
 	}
 	writeFileSync(`dist/${file}`, html);
 }
+
+// Same target as index.html, so the current version is set in one place. 302,
+// not 301: browsers would remember a 301 after the target moves to a new version.
+const target = readFileSync("index.html", "utf8").match(/http-equiv="refresh" content="0; url=\.\/([\w-]+)\.html"/)?.[1];
+if (!target) throw new Error("index.html has no redirect to a game page");
+writeFileSync("dist/_redirects", `/ /${target} 302\n`);
