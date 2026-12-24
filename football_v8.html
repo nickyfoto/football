@@ -358,6 +358,13 @@
         .score-cell.clickable { cursor: pointer; }
         .score-cell.clickable:hover { border-color: #facc15; }
         .box-detail { background: rgba(2,6,23,0.85); border: 1px solid #475569; border-radius: 8px; padding: 8px 10px; margin: 6px 0; text-align: left; white-space: normal; }
+        .box-players { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr)); gap: 4px 18px; margin-top: 8px; }
+        .box-players .stat-table { font-size: 0.72rem; margin-bottom: 8px; }
+        .box-players .stat-table td { color: #e2e8f0; }
+        #final-box { width: min(92vw, 900px); margin-bottom: 10px; text-align: center; }
+        #final-box .box-players { background: rgba(2,6,23,0.85); border: 1px solid #475569; border-radius: 8px; padding: 8px 12px; text-align: left; }
+        .game-log .box-detail { position: sticky; left: 0; box-sizing: border-box; }
+        .game-log .box-detail td, .game-log .box-detail .box-line { white-space: normal; }
         .box-title { color: #fff; font-weight: 700; margin-bottom: 4px; }
         .box-team { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 0.75rem; color: #e2e8f0; margin-top: 4px; }
         .box-team.mine { color: #facc15; }
@@ -450,6 +457,7 @@
         <h1 id="menu-title" class="text-4xl md:text-6xl text-white mb-1" style="text-shadow: 4px 4px 0 #000;">BLITZ<span class="text-red-500"> BREAKER</span> <span class="text-amber-400 text-2xl md:text-4xl">2026</span></h1>
         <p id="menu-subtitle" class="text-gray-300 mb-3 text-xs md:text-sm text-center max-w-2xl whitespace-pre-line">SIM EDITION • 4 Quarters • Real Routes & Pass Physics • 2025 Kickoff Rules • Timeouts & Play Clock</p>
 
+        <div id="final-box" class="hidden"></div>
         <!-- Game type: a quick match or a full season -->
         <div class="top-modes">
             <button id="mode-quick-btn" class="top-mode on"><span class="top-mode-title">QUICK MATCH</span><span class="top-mode-sub">One game vs the CPU or a friend</span></button>
@@ -2057,7 +2065,15 @@
         { id: 'BUBBLE', name: 'BUBBLE SCREEN', desc: 'Get it to the slot, block it up', type: 'PASS', form: 'GUN', drop: 0.5,
           routes: ['BLOCK', 'BLOCK', 'BLOCK', 'BUBBLE', 'BLOCK'] },
         { id: 'QUICKOUT', name: 'SPEED OUTS', desc: 'Quick outs to the sideline',      type: 'PASS', form: 'GUN', drop: 1,
-          routes: ['QOUT', 'STICK', 'QOUT', 'SLANT', 'SWING'] }
+          routes: ['QOUT', 'STICK', 'QOUT', 'SLANT', 'SWING'] },
+        // Trick plays. FLEA: hand it off, pitch it back, throw deep. HBPASS: toss to the back, who throws.
+        // ENDAROUND: the slot (offense[10]) comes across the backfield and takes the handoff.
+        { id: 'FLEA', name: 'FLEA FLICKER', desc: 'Hand off, pitch it back, throw deep', type: 'PASS', form: 'PISTOL', drop: 2.8, trick: 'flea',
+          routes: ['GO', 'BLOCK', 'POST', 'CORNER', null], rbPath: [[0.7, -4.0], [0.9, -1.8]], handoffAt: 16, pitchAt: 36 },
+        { id: 'HBPASS', name: 'HB PASS', desc: 'Toss it to the back, who pulls up and throws', type: 'PASS', form: 'PISTOL', drop: 0, trick: 'hbpass',
+          routes: ['DIG15', 'BLOCK', 'CURL', 'SHALLOW', null], rbPath: [[4.5, -5.4], [9, -4.6]], handoffAt: 12, passAt: 58, side: 1 },
+        { id: 'ENDAROUND', name: 'END AROUND', desc: 'Slot receiver takes it around the edge', type: 'RUN', form: 'GUN', carrier: 10, trick: 'endaround',
+          routes: ['BLOCK', 'BLOCK', 'BLOCK', 'BLOCK', null], rbPath: [[0.2, -5.7], [6, -4.6], [11.5, -0.5], [14, 6], [14, 30]] }
     ];
 
     const DEFENSIVE_PLAYS = [
@@ -2088,7 +2104,8 @@
         IZ: 'in', POWER: 'in', COUNTER: 'in', DIVE: 'in', TOSS: 'out', OZ: 'out', DRAW: 'draw', SNEAK: 'sneak', QBDRAW: 'qbrun',
         SLANTS: 'quick', MESH: 'quick', STICK: 'quick', SHALLOW: 'quick', QUICKOUT: 'quick',
         CURLS: 'mid', SMASH: 'mid', YCROSS: 'mid', LEVELS: 'mid', FLOOD: 'mid',
-        VERTS: 'deep', DAGGER: 'deep', WHEEL: 'deep', PA: 'pa', BOOT: 'pa', SCREEN: 'screen', BUBBLE: 'screen'
+        VERTS: 'deep', DAGGER: 'deep', WHEEL: 'deep', PA: 'pa', BOOT: 'pa', SCREEN: 'screen', BUBBLE: 'screen',
+        FLEA: 'pa', HBPASS: 'pa', ENDAROUND: 'out'
     };
     const CAT_LABEL = { in: 'INSIDE RUNS', out: 'OUTSIDE RUNS', draw: 'DRAWS', sneak: 'SNEAKS', qbrun: 'QB RUNS', quick: 'QUICK PASSES',
         mid: 'INTERMEDIATE PASSES', deep: 'DEEP SHOTS', pa: 'PLAY-ACTION', screen: 'SCREENS' };
@@ -2135,7 +2152,7 @@
         return 'WEAK VS ' + worst.map(x => CAT_LABEL[x[0]]).join(', ');
     }
 
-    const PLAY_KEYS = '1234567890RYUIOPGHJKLZVBNM';
+    const PLAY_KEYS = '1234567890RYUIOPGHJKLZVBNM-=[';   // The last three are the trick plays
 
     // --- FIELD & PHYSICS CONSTANTS ---
     const FIELD_WIDTH_YARDS = 53.33;
@@ -2648,7 +2665,7 @@
         const code = e.code || ('Key' + e.key.toUpperCase());
         if (choiceKind && /^Digit[1-3]$/.test(code)) { pickChoiceByNumber(Number(code.slice(5))); return; }
         if (gameState === 'PRE_SNAP' && !choiceKind) {
-            const ch = code.startsWith('Digit') ? code.slice(5) : (code.startsWith('Key') ? code.slice(3) : '');
+            const ch = code.startsWith('Digit') ? code.slice(5) : (code.startsWith('Key') ? code.slice(3) : ({ Minus: '-', Equal: '=', BracketLeft: '[' }[code] || ''));
             const idx = ch ? PLAY_KEYS.indexOf(ch) : -1;
             const book = localOnDefense() ? DEFENSIVE_PLAYS : OFFENSIVE_PLAYS;
             if (idx >= 0 && idx < book.length) { doAction(localOnDefense() ? 'defPlay' : 'offPlay', book[idx].id); return; }
@@ -3076,6 +3093,7 @@
         if (online && !(net.role === 'host' && net.connected && lobbyTeams.HOME >= 0 && lobbyTeams.AWAY >= 0)) return;
         sfx.init();
         gameGen++;
+        showFinalBox(false);
         replay = null;
         resetReplay();
         if (!opts) seasonGame = null;
@@ -3329,11 +3347,13 @@
         menuTitle.innerText = title;
         menuTitle.style.color = color;
         menuSubtitle.innerText = subtitle;
+        showFinalBox(net.role !== 'guest');
         renderLobby(net.role === 'guest' ? 'Waiting for the host to kick off a rematch…' : undefined);
     }
 
     // --- PLAY-BY-PLAY & STATS ---
     function pbp(side, text) {
+        if (playLog && playLog.trickName) { text = `${playLog.trickName}: ${text}`; playLog.trickName = ''; }
         hudState.pbp = { t: sideTeam(side).abbr, s: text };
     }
     function leader(ent, side) {
@@ -3343,7 +3363,8 @@
             stats.leaders[key] = {
                 nm: ent.nm, no: ent.no, pos: ent.pos, abbr: sideTeam(side).abbr,
                 pass: 0, att: 0, cmp: 0, passTD: 0, int: 0, rush: 0, rushAtt: 0, rushTD: 0,
-                rec: 0, recs: 0, recTD: 0, tkl: 0, sacks: 0, defInt: 0
+                rec: 0, recs: 0, recTD: 0, tkl: 0, sacks: 0, defInt: 0,
+                fgm: 0, fga: 0, xpm: 0, xpa: 0, punts: 0, puntYds: 0
             };
         }
         return stats.leaders[key];
@@ -3618,7 +3639,7 @@
         playcallTitle.innerText = onDefScreen
             ? `${team.name} DEFENSE • CALL A COVERAGE • TAP A DEFENDER TO CONTROL HIM`
             : `${team.name} OFFENSE • ${isTwoPointConversion ? '2-POINT TRY' : 'CALL A PLAY'}`;
-        playcallGrid.className = `grid gap-1.5 playbook-grid ${onDefScreen ? 'grid-cols-3 md:grid-cols-8' : 'grid-cols-3 md:grid-cols-7'}`;
+        playcallGrid.className = `grid gap-1.5 playbook-grid grid-cols-3 md:grid-cols-8`;
         playcallGrid.innerHTML = '';
         const sel = plays.find(p => p.id === current);
         playcallTitle.innerText += sel ? ` • ${sel.name}: ${sel.desc}${onDefScreen ? ` • ${stopsText(sel.id)} • ${weakText(sel.id)}` : (beatsText(sel.id) ? ` • ${beatsText(sel.id)}` : '')}` : '';
@@ -3634,7 +3655,7 @@
             nameEl.innerText = play.name;
             const tagEl = document.createElement('div');
             tagEl.className = 'text-[9px] text-slate-400 leading-tight';
-            tagEl.innerText = play.type || (['BLITZ', 'FIRE', 'C0', 'CBLITZ', 'SBLITZ'].includes(play.id) ? 'PRESSURE' : (['RUN', 'GOAL'].includes(play.id) ? 'RUN D' : 'COVERAGE'));
+            tagEl.innerText = (play.trick ? `TRICK ${play.type}` : play.type) || (['BLITZ', 'FIRE', 'C0', 'CBLITZ', 'SBLITZ'].includes(play.id) ? 'PRESSURE' : (['RUN', 'GOAL'].includes(play.id) ? 'RUN D' : 'COVERAGE'));
             const hint = onDefScreen ? stopsText(play.id).replace('STOPS ', '▲ ') : beatsText(play.id).replace('BEATS ', '▲ ');
             if (hint) tagEl.innerText += ` ${hint}`;
             btn.appendChild(keyEl);
@@ -3681,7 +3702,7 @@
         const off = possession === 'HOME' ? scoreHome : scoreAway;
         const opp = possession === 'HOME' ? scoreAway : scoreHome;
         const hurry = hurryUp(possession);
-        const DEEP = ['VERTS', 'WHEEL', 'DAGGER', 'PA'];
+        const DEEP = ['VERTS', 'WHEEL', 'DAGGER', 'PA', 'FLEA', 'HBPASS'];
         const pick = (ids) => {
             // Bad weather: the deep shots mostly come off the call sheet
             if (wxNoDeep() && ids.some(x => !DEEP.includes(x)) && Math.random() < 0.7) ids = ids.filter(x => !DEEP.includes(x));
@@ -3723,6 +3744,8 @@
         if (togo <= 1 && L >= 50 && Math.random() < 0.35) return pick(['SNEAK']);           // QB sneak for a yard
         if (togo <= 2) return pick(['IZ', 'IZ', 'POWER', 'POWER', 'DIVE', 'COUNTER', 'TOSS', 'SLANTS', 'PA', 'BOOT', 'STICK']);
         if (L >= 88) return pick(['SLANTS', 'MESH', 'IZ', 'TOSS', 'SMASH', 'POWER', 'STICK', 'QUICKOUT', 'BOOT', 'DIVE', 'OZ', ...(mobile ? ['QBDRAW'] : [])]);
+        // A trick play now and then, between the 30s, when nobody's looking for it
+        if (L >= 30 && L <= 78 && Math.random() < 0.02) return pick(['FLEA', 'FLEA', 'HBPASS', 'ENDAROUND', 'ENDAROUND']);
         // Base mix on early downs: a little over half runs, so the whole game lands near the NFL's ~43% runs
         if (Math.random() < (down === 1 ? 0.57 : 0.5) + wxRunBias()) return pick(['IZ', 'IZ', 'TOSS', 'POWER', 'OZ', 'OZ', 'COUNTER', 'DIVE', 'DRAW', ...(mobile ? ['QBDRAW'] : ['IZ'])]);
         return pick(['SLANTS', 'CURLS', 'PA', 'MESH', 'VERTS', 'SMASH', 'SCREEN', 'YCROSS', 'LEVELS', 'DAGGER', 'STICK', 'SHALLOW', 'FLOOD', 'BOOT', 'BUBBLE', 'QUICKOUT', 'WHEEL', 'PA', 'BOOT']);
@@ -3799,7 +3822,7 @@
     function cycleHotRoute(k) {
         const play = selectedOffPlay;
         if (gameState !== 'PRE_SNAP' || play.type !== 'PASS' || play.spike || !Number.isInteger(k) || k < 0 || k > 4) return;
-        if (k === 4 && play.playAction) return;                       // The back has to sell the fake
+        if (k === 4 && (play.playAction || play.trick)) return;      // The back has to sell the fake
         const base = play.routes[k] || 'BLOCK';
         const list = [base, ...HOT_ROUTES.filter(x => x !== base)];
         const next = list[(list.indexOf(routeFor(play, k) || base) + 1) % list.length];
@@ -3839,7 +3862,8 @@
         offense.push(makeEnt(o.wr1, 'WR', Math.min(8, bx - 14), L - 0.6, ot, { role: 'WR' }));
         offense.push(makeEnt(o.te, 'TE', bx + 2 * 1.35 + 1.5, L - 0.8, ot, { role: 'TE' }));
         offense.push(makeEnt(o.wr2, 'WR', Math.max(W - 8, bx + 14), L - 0.6, ot, { role: 'WR' }));
-        offense.push(makeEnt(o.wr3, 'SLOT', Math.max(5, bx - 8.5), L - 1.6, ot, { role: 'WR' }));
+        // (End around: the slot motions in tight before the snap)
+        offense.push(makeEnt(o.wr3, 'SLOT', play.carrier === 10 ? bx - 5 : Math.max(5, bx - 8.5), L - (play.carrier === 10 ? 2.4 : 1.6), ot, { role: 'WR' }));
         RECV.forEach((idx, k) => {
             const r = offense[idx];
             r.recvSlot = k;
@@ -4143,7 +4167,7 @@
         playFrame = 0;
         hasCrossedLOS = false;
         // m: how well the defensive call matches this play (+1 the perfect counter, -1 exactly wrong)
-        playLog = { type: selectedOffPlay.type === 'RUN' ? 'run' : 'pass', los: lineOfScrimmage, passer: qb, m: matchupOf(selectedOffPlay.id, selectedDefPlay.id) };
+        playLog = { type: selectedOffPlay.type === 'RUN' ? 'run' : 'pass', los: lineOfScrimmage, passer: qb, m: matchupOf(selectedOffPlay.id, selectedDefPlay.id), trickName: selectedOffPlay.trick ? selectedOffPlay.name : '' };
         stats[possession].plays++;
         snapCount++;
         onField = offense.concat(defenders).filter(e => e.pk);
@@ -4160,7 +4184,8 @@
         return r.pts.map(([dx, dy]) => [clamp(ent.x + s * dx, 1.2, W - 1.2), Math.min(109, ent.y + dy)]);
     }
     function rbPathPoints(play, bx, L) {
-        const s = play.side || 1;
+        // An end around goes away from the side the receiver starts on
+        const s = play.carrier ? (offense[play.carrier].x < bx ? 1 : -1) : (play.side || 1);
         return play.rbPath.map(([dx, dy]) => [clamp(bx + s * dx, 1.2, W - 1.2), L + dy]);
     }
 
@@ -4202,6 +4227,20 @@
             r.route = { pts: routePoints(r, routeName, bx), end: R[routeName].end, delay: R[routeName].delay || 0 };
             r.wp = 0;
         });
+        if (play.trick) {
+            const c = offense[play.carrier || 6];
+            if (play.carrier) { rbE.role = 'OL_RUN'; rbE.path = null; }   // The back leads the way
+            c.role = 'RB_PATH';
+            c.path = rbPathPoints(play, bx, L);
+            c.pi = 0;
+            if (play.carrier) {                                           // Already in motion when the ball is snapped
+                const dx = c.path[0][0] - c.x;
+                const dy = c.path[0][1] - c.y;
+                const dd = Math.hypot(dx, dy) || 1;
+                c.vx = dx / dd * c.spd * 0.85;
+                c.vy = dy / dd * c.spd * 0.85;
+            }
+        }
     }
 
     // =====================================================================================
@@ -4568,6 +4607,7 @@
             q.face = 0;
             return;
         }
+        if (playLog && playLog.passX !== undefined) { seek(q, playLog.passX, q.dropY, 0.5, 0.8); return; }   // Halfback pass: set up where he pulled up
         // Bootleg: roll out to the side after the fake and throw on the move
         if (play.boot) { seek(q, clamp(ballSpotX + play.boot * 8, 4, W - 4), q.dropY + 1.5, 0.95, 1.0); return; }
         seek(q, ballSpotX, q.dropY, 0.75, 1.0);
@@ -4578,9 +4618,9 @@
     const PROGRESSION = { SLANTS: [0, 2, 3, 1, 4], CURLS: [0, 2, 3, 4, 1], VERTS: [1, 3, 4, 0, 2], PA: [2, 1, 0, 3, 4], MESH: [3, 1, 0, 4, 2],
         SMASH: [0, 2, 1, 3, 4], SCREEN: [4, 0, 2, 3, 1], YCROSS: [2, 1, 3, 0, 4],
         LEVELS: [3, 0, 1, 4, 2], DAGGER: [0, 3, 1, 4, 2], STICK: [1, 3, 4, 2, 0], SHALLOW: [3, 0, 1, 4, 2], FLOOD: [3, 4, 0, 1, 2],
-        WHEEL: [4, 3, 0, 1, 2], BOOT: [1, 3, 2, 0, 4], BUBBLE: [3, 4, 0, 1, 2], QUICKOUT: [0, 2, 3, 1, 4] };
+        WHEEL: [4, 3, 0, 1, 2], BOOT: [1, 3, 2, 0, 4], BUBBLE: [3, 4, 0, 1, 2], QUICKOUT: [0, 2, 3, 1, 4], FLEA: [0, 2, 3, 1, 4], HBPASS: [2, 0, 3, 1, 4] };
     const READ_AT = { SLANTS: 56, CURLS: 84, VERTS: 112, PA: 120, MESH: 76, SMASH: 70, SCREEN: 58, YCROSS: 100,
-        LEVELS: 80, DAGGER: 92, STICK: 60, SHALLOW: 80, FLOOD: 98, WHEEL: 98, BOOT: 104, BUBBLE: 26, QUICKOUT: 50 }; // NFL rhythm: ~0.9s quick game to ~2s deep
+        LEVELS: 80, DAGGER: 92, STICK: 60, SHALLOW: 80, FLOOD: 98, WHEEL: 98, BOOT: 104, BUBBLE: 26, QUICKOUT: 50, FLEA: 76, HBPASS: 64 }; // NFL rhythm: ~0.9s quick game to ~2s deep
     // A quarterback only feels pressure he can see: rushers in front of him, or right on top of him.
     // Blind-side blitzes (from any position) get home.
     function qbSees(q, d) {
@@ -4818,11 +4858,12 @@
     // How open is a receiver? Separation at the point where the ball would arrive
     function evaluateReceiver(k) {
         const r = offense[RECV[k]];
-        if (!r || !qb || r.role === 'STALK' || r.role === 'OL_RUN' || r.down > 0) return null;
+        if (!r || !qb || r === qb || (k === 4 && selectedOffPlay.trick) || r.role === 'STALK' || r.role === 'OL_RUN' || r.down > 0) return null;
         if (r.route && playFrame < (r.route.delay || 0)) return null;
         const aim = leadPoint(qb, r);
         // Defenders keep running while the ball is in the air: count how much ground they can close
         const dist0 = Math.hypot(aim.x - qb.x, aim.y - qb.y);
+        if (qb.pos !== 'QB' && dist0 > 30) return null;        // A back doesn't have the arm for that
         const T = dist0 / passSpeed(dist0) + 6;
         let sep = 99;
         for (const d of defenders) {
@@ -4901,22 +4942,28 @@
 
     function qbCanThrow() {
         return gameState === 'PLAYING' && ball.state === 'held' && !!qb && player === qb && !hasCrossedLOS && !isReturn
-            && selectedOffPlay.type === 'PASS' && playFrame > 8;
+            && selectedOffPlay.type === 'PASS' && playFrame > 8 && (!selectedOffPlay.trick || (!!playLog && playLog.trick === 3));
     }
 
     function throwPassToIndex(k) {
         if (!qbCanThrow()) return;
         const r = offense[RECV[k]];
-        if (!r || r.role === 'STALK' || r.role === 'OL_RUN') return;
+        if (!r || r === qb || (k === 4 && selectedOffPlay.trick) || r.role === 'STALK' || r.role === 'OL_RUN') return;
         if (r.route && playFrame < (r.route.delay || 0)) return;
         const aim = leadPoint(qb, r);
-        const d = Math.hypot(aim.x - qb.x, aim.y - qb.y);
+        let d = Math.hypot(aim.x - qb.x, aim.y - qb.y);
+        if (qb.pos !== 'QB' && d > 34) {                        // A back's arm: the long ball dies short of the receiver
+            aim.x = qb.x + (aim.x - qb.x) * 34 / d;
+            aim.y = qb.y + (aim.y - qb.y) * 34 / d;
+            d = 34;
+        }
 
         // Accuracy: worse deep, under pressure and on the move
         let sd = (0.48 + d * 0.03) * clamp(1 - (qb.rf || 0) * 0.36, 0.55, 1.5); // Elite arms put it on the numbers
         const rush = nearestOpp(qb, defenders, (x) => !x.eng);
         if (rush.d < 2.5) sd *= 1.6;
         if (speedOf(qb) > qb.spd * 0.5) sd *= 1.35;
+        if (qb.pos !== 'QB') sd *= 2.3;                                         // He's a running back, not a passer
         sd *= wxPassSdMul(d);                                                  // Wet ball, wind
         const tx = aim.x + gauss() * sd;
         const ty = aim.y + gauss() * sd * 0.8;
@@ -5195,7 +5242,7 @@
         checkLiveFouls();
         if (qb && !qb.scramble && player === qb && ball.state === 'held' && !hasCrossedLOS && !isReturn && humanOffense()
             && selectedOffPlay.type === 'PASS' && playFrame > 12
-            && (Math.abs(qb.x - ballSpotX) > 3.5 || (qb.vy > 0.07 && qb.y > (qb.dropY || qb.y) + 1.5))) {
+            && (Math.abs(qb.x - (playLog.passX !== undefined ? playLog.passX : ballSpotX)) > 3.5 || (qb.vy > 0.07 && qb.y > (qb.dropY || qb.y) + 1.5))) {
             qb.scramble = true;
             defenseReadsScramble();
         }
@@ -5219,6 +5266,7 @@
             seek(qb, qb.x, lineOfScrimmage - 1.5, 0.3);
             if (playFrame === 22) { playLog.type = 'run'; playLog.kneel = true; qb.y = Math.min(qb.y, lineOfScrimmage - 1); endScrimmagePlay(null, false); return; }
         }
+        if (!isReturn && play.trick && play.type === 'PASS') updateTrick(play);
         // --- Run play mesh / pitch ---
         if (!isReturn && play.qbRun && player === qb && ball.state === 'held' && !qb.scramble && playFrame >= (play.handoffAt || 4)) {
             qb.scramble = true;
@@ -5228,7 +5276,7 @@
             defenseReadsScramble();
         }
         if (!isReturn && play.type === 'RUN' && !play.qbRun && player === qb && ball.state === 'held') {
-            const rbE = offense[6];
+            const rbE = offense[play.carrier || 6];
             let meshReady = play.handoffAt ? playFrame >= play.handoffAt : (playFrame >= 12 && dist(rbE, qb) < 1.4);
             // Draw: a free rusher bearing down cuts the fake short; get it to the back now, behind the blitz
             if (play.draw && !meshReady && playFrame >= 14 && nearestOpp(qb, defenders, (d) => !d.eng && d.role === 'RUSH').d < 3.5) meshReady = true;
@@ -5242,7 +5290,12 @@
             if (e.elusive > 0) e.elusive--;
             if (e.bounce > 0) e.bounce--;
             if (e === player && ball.state === 'held') {
-                if (e === qb && !hasCrossedLOS && !isReturn && play.type === 'RUN' && !qb.scramble) { if (play.kneel) { /* taking a knee */ } else if (play.qbRun) qbAutoDrop(e); else seek(e, ballSpotX + 0.2, qb.dropY - 0.3, 0.4); }
+                if (trickFake()) {
+                    // The back sells it, on his own: up to the line, or out to his throwing spot
+                    const pt = e.path && e.path[e.pi];
+                    if (!pt) brake(e, 0.85);
+                    else { seek(e, pt[0], pt[1], 0.95, 0.4); if (Math.hypot(pt[0] - e.x, pt[1] - e.y) < 0.7) e.pi++; }
+                } else if (e === qb && !hasCrossedLOS && !isReturn && play.type === 'RUN' && !qb.scramble) { if (play.kneel) { /* taking a knee */ } else if (play.qbRun) qbAutoDrop(e); else seek(e, ballSpotX + 0.2, qb.dropY - 0.3, 0.4); }
                 else if (humanOff) humanCarrier(e, inpO);
                 else if (e === qb && !hasCrossedLOS && !isReturn) aiQB(e);
                 else aiCarrier(e);
@@ -5294,6 +5347,7 @@
             if (ball.t >= ball.T) resolvePass();
             return;
         }
+        if (ball.state === 'pitch') { camFocusY = ball.y; return; }
         if (!player) return;
         ball.x = player.x;
         ball.y = player.y;
@@ -5309,6 +5363,73 @@
         if (player.y >= 100) { handleTouchdown(); return; }
         if (player.x < 0 || player.x > W) { handleOutOfBounds(); return; }
         checkTackles();
+    }
+
+    // Trick passes. playLog.trick: 0 before the handoff, 1 the back has it, 2 the pitch is in the air (flea flicker),
+    // 3 the passer has it and can throw. The defense reads run at the handoff, then has to find its men again.
+    const trickFake = () => !!playLog && (playLog.trick === 1 || playLog.trick === 2);
+    function updateTrick(play) {
+        const rbE = offense[6];
+        const phase = playLog.trick || 0;
+        if (phase === 0) {
+            if (player !== qb || ball.state !== 'held' || playFrame < play.handoffAt) return;
+            for (const d of defenders) d.role0 = d.role;
+            doHandoff(rbE);
+            // Discipline: most defensive backs stay with their man until the back is past the line, a few bite.
+            // Good players bite less; a defense selling out for the run bites more
+            // And nobody falls for the same trick all day: each time they've seen it this game, fewer do
+            const t = tendencies[possession];
+            t.tricks = t.tricks || {};
+            const seen = t.tricks[play.id] || 0;
+            t.tricks[play.id] = seen + 1;
+            playLog.seenTrick = seen;
+            const sellout = ['RUN', 'GOAL'].includes(selectedDefPlay.id) ? 0.2 / (1 + seen) : 0;
+            for (const d of defenders) {
+                const home = { FS: 0.88, CB: 0.86, NCB: 0.8, SS: 0.65 }[d.pos] || (['WLB', 'MLB', 'SLB'].includes(d.pos) ? 0.3 : 0);
+                const deep = d.role === 'DEEP' || (d.role === 'ZONE' && d.zy >= lineOfScrimmage + 13);
+                if (home && d.role !== 'RUSH' && Math.random() < Math.max(home, deep ? 0.95 : 0) + ((d.rf || 0) - 0.3) * 0.12 + seen * 0.3 - sellout) d.readAt = playFrame + 90;
+            }
+            playLog.trick = 1;
+            qb.role = play.trick === 'flea' ? 'FLEA_QB' : 'IDLE';
+        } else if (phase === 1) {
+            if (player !== rbE || ball.state !== 'held') return;
+            const near = nearestOpp(rbE, defenders, (d) => !d.eng).d;
+            if (play.trick === 'flea') {
+                if (playFrame < play.pitchAt && near > 1.8) return;
+                playLog.trick = 2;
+                playLog.pitch = { f: playFrame, x: rbE.x, y: rbE.y };
+                ball.state = 'pitch';
+                fx('throw');
+            } else if (playFrame >= play.passAt || (playFrame > play.handoffAt + 18 && near < 2.4)) {
+                qb = rbE;                       // The back is the passer now
+                playLog.passX = rbE.x;
+                trickPasser();
+            }
+        } else if (phase === 2) {
+            const t = (playFrame - playLog.pitch.f) / 13;
+            ball.x = playLog.pitch.x + (qb.x - playLog.pitch.x) * Math.min(1, t);
+            ball.y = playLog.pitch.y + (qb.y - playLog.pitch.y) * Math.min(1, t);
+            ball.z = 1.1 + Math.sin(Math.min(1, t) * Math.PI) * 0.7;
+            if (t < 1) return;
+            rbE.role = 'RB';                    // He stays in to block
+            rbE.route = null;
+            player = qb;
+            ball.state = 'held';
+            trickPasser();
+        }
+    }
+    function trickPasser() {
+        playLog.trick = 3;
+        playLog.type = 'pass';
+        playLog.passer = qb;
+        playLog.rusher = undefined;
+        qb.role = 'QB';
+        qb.dropY = qb.y;
+        if (playLog.seenTrick) for (const d of defenders) if (d.eng && Math.random() < 0.3 * playLog.seenTrick) d.shed = Math.min(d.shed, Math.round(rand(8, 30)));
+        // Whoever bit on the run needs a moment to see it's a pass; better players recognize it sooner
+        for (const d of defenders) {
+            if (d.role0 && d.role !== d.role0) d.recoverAt = playFrame + Math.round(rand(4, 14) * clamp(1 - (d.rf || 0) * 0.3, 0.6, 1.3));
+        }
     }
 
     function doHandoff(rbE) {
@@ -5332,7 +5453,7 @@
         for (const d of defenders) {
             d.readAt = playFrame + Math.round(['FILL', 'RUSH'].includes(d.role) ? rand(2, 5) : (d.role === 'DEEP' || d.role === 'MAN' ? rand(18, 32) : rand(12, 24)));
             // The right call sees the run sooner; the wrong one (dropping into coverage, or blitzing past a draw) is late
-            const mu = (playLog && playLog.m) || 0;
+            const mu = ((playLog && playLog.m) || 0) * (selectedOffPlay.trick && selectedOffPlay.type === 'PASS' ? -1 : 1); // Selling out for the run means biting harder on a fake
             d.readAt = Math.max(playFrame + 1, d.readAt + Math.round(mu > 0 ? -mu * 5 : -mu * 10));
             // Deep defenders coming downhill sometimes take a bad angle (that's where the 15-yard runs come from)
             d.angErr = ['CB', 'NCB', 'FS', 'SS'].includes(d.pos) && Math.random() < 0.35 ? gauss() * 0.9 : 0;
@@ -5357,9 +5478,12 @@
                 if (ball.state === 'air' && e.targeted) {
                     // Track the ball to the catch point
                     seek(e, ball.tx, ball.ty, 1, 0.8);
-                } else if (ball.state === 'held' && player !== qb) {
+                } else if (ball.state === 'held' && player !== qb && !trickFake()) {
                     blockerAI(e, defenders, 'CONVOY');
                 } else routeAI(e);
+                break;
+            case 'FLEA_QB':
+                seek(e, ballSpotX, e.dropY, 0.7, 1);        // Drifts back, waiting for the pitch
                 break;
             case 'RB_PATH':
                 if (playFrame < (selectedOffPlay.rbWait || 0)) { seek(e, e.path[0][0], e.path[0][1], 0.3, 0.5); break; } // Draw: sell pass protection first
@@ -5397,6 +5521,7 @@
         const L = lineOfScrimmage;
         const ballInAir = ball.state === 'air';
         const runSeen = player && player !== qb && ball.state === 'held';
+        if (d.recoverAt && playFrame >= d.recoverAt && ball.state === 'held') { d.role = d.role0; d.recoverAt = 0; d.readAt = undefined; } // It's a pass: back to his man or zone
         const reacted = d.readAt !== undefined && playFrame >= d.readAt;
 
         // Everyone flows to the ball once it's a run/catch/scramble (after reading it)
@@ -6913,6 +7038,8 @@
         const r = kickResult;
         const k = offense[9];
         const side = possession;
+        const KL = leader(k, side);
+        if (KL) { if (isPAT) { KL.xpa++; if (r.good) KL.xpm++; } else { KL.fga++; if (r.good) KL.fgm++; } }
         if (r.good) {
             fx('success');
             scoreFor(side, isPAT ? 1 : 3);
@@ -7135,6 +7262,8 @@
         launchKick('punt', punter.x, punter.y + 0.6, lx, ly, pooch ? clamp(4.0 + gauss() * 0.3, 3.4, 4.6) : clamp(4.4 + gauss() * 0.3, 3.7, 5.0));
         ball.kind = 'punt';
         ball.gross = Math.round(gross);
+        const PL = leader(punter, possession);
+        if (PL) { PL.punts++; PL.puntYds += ball.gross; }
     }
 
     function resolvePuntLanding(returner) {
@@ -7638,7 +7767,7 @@
             if (!g.played && !g.boxed) { simInjuries(g.h); simInjuries(g.a); }
             g.boxed = true;
         }
-        season.lastResults = games.map(g => ({ h: g.h, a: g.a, hs: g.hs, as: g.as, box: g.box, boxText: g.boxText }));
+        season.lastResults = games.map(g => ({ h: g.h, a: g.a, hs: g.hs, as: g.as, box: g.box, boxText: g.boxText, linesEst: g.linesEst }));
         season.lastLabel = playoff ? ROUND_NAMES[season.playoffs.round] : `WEEK ${season.week + 1}`;
         if (!playoff) {
             season.week++;
@@ -7995,72 +8124,156 @@
         return weights.length - 1;
     }
     // A simulated game: build plausible individual lines from the final score
+    // How a score was put together: touchdowns, extra points, field goals (closest fit to a normal game)
+    function scoreParts(pts) {
+        const guess = Math.max(0, Math.round(pts / 7 * 0.82));
+        for (const off of [0, -1, 1, -2, 2, 3]) {
+            const td = guess + off;
+            if (td < 0) continue;
+            for (const xp of [td, td - 1]) {
+                const rest = pts - td * 6 - xp;
+                if (xp >= 0 && rest >= 0 && rest % 3 === 0 && rest / 3 <= 7) return { td, xp, fg: rest / 3 };
+            }
+        }
+        return { td: Math.max(0, Math.floor(pts / 7)), xp: Math.max(0, Math.floor(pts / 7)), fg: 0 };
+    }
+    function simTeamLine(pts) {
+        const att = clamp(Math.round(33 + gauss() * 5), 20, 50);
+        const cmp = Math.round(att * clamp(0.65 + gauss() * 0.06, 0.45, 0.82));
+        const pass = Math.max(60, Math.round(cmp * (10.3 + gauss() * 1.6) + (pts - 21) * 2.5));
+        const rushAtt = clamp(Math.round(25 + gauss() * 5), 12, 40);
+        const rush = Math.max(15, Math.round(rushAtt * (4.3 + gauss() * 0.9)));
+        const int = poisson(0.6);
+        return { pass, rush, att, cmp, rushAtt, int, tos: int + poisson(0.45), sacked: poisson(2.4), fd: Math.max(5, Math.round((pass + rush) / 17 + gauss() * 1.5)) };
+    }
+    // "GOFF 17/28, 195 yds, 2 TD" / "GIBBS 11-64, 1 TD" back into numbers
+    function parseTop(top) {
+        const P = /^(.+) (\d+)\/(\d+), (-?\d+) yds, (\d+) TD$/.exec((top && top.pass) || '');
+        const run = (t) => { const m = /^(.+) (\d+)-(-?\d+), (\d+) TD$/.exec(t || ''); return m ? { nm: m[1], n: +m[2], yds: +m[3], td: +m[4] } : null; };
+        return { pass: P ? { nm: P[1], cmp: +P[2], att: +P[3], yds: +P[4], td: +P[5] } : null, rush: run(top && top.rush), rec: run(top && top.rec) };
+    }
+    // Every player's line for one team, adding up to the team line `b` (`o` = the other team's line).
+    // `top`: known top performers of an older game, whose numbers are kept as they were.
+    function simPlayerLines(abbr, pts, b, o, top) {
+        const t = teamByAbbr(abbr);
+        const r = healthyRoster(abbr);
+        const dep = t.depth || {};
+        const out = new Map();
+        const add = (p, line) => {
+            if (!p || !p.nm) return;
+            const key = `${p.no}|${p.nm}`;
+            if (!out.has(key)) out.set(key, { info: p, line: {} });
+            const L = out.get(key).line;
+            for (const f in line) L[f] = (L[f] || 0) + line[f];
+        };
+        const known = top || {};
+        const everyone = [r.qb, r.rb, r.wr1, r.wr2, r.wr3, r.te, t.roster.qb, t.roster.rb, t.roster.wr1, t.roster.wr2, t.roster.wr3, t.roster.te,
+            ...['qb', 'rb', 'wr1', 'wr2', 'wr3', 'te'].flatMap(k => dep[k] || [])].filter(Boolean);
+        const named = (k, pos) => k && (everyone.find(p => p.nm === k.nm) || { nm: k.nm, no: '', pos });
+        const same = (x, y) => !!x && !!y && x.nm === y.nm && x.no === y.no;
+        const parts = scoreParts(pts);
+        const passTD = known.pass ? known.pass.td : Math.min(parts.td, Math.round(parts.td * (0.55 + Math.random() * 0.15)));
+        // Passing
+        const QB = named(known.pass, 'QB') || r.qb;
+        add(QB, { att: b.att, cmp: b.cmp, pass: b.pass, passTD, int: b.int });
+        // Shares a total over players; a known top performer keeps his numbers and nobody passes him
+        const share = (people, weights, n, yds, tds, knownOne, pos, put) => {
+            const K = named(knownOne, pos);
+            let list = people.map((p, i) => ({ p, w: weights[i] })).filter(x => x.p && !same(x.p, K));
+            if (K) { put(K, Math.min(n, knownOne.n), knownOne.yds, Math.min(tds, knownOne.td)); n -= Math.min(n, knownOne.n); yds -= knownOne.yds; tds -= Math.min(tds, knownOne.td); }
+            if (!list.length) list = K ? [{ p: K, w: 1 }] : [];
+            if (!list.length) return;
+            const ns = split(Math.max(0, n), list.map(x => x.w));
+            // Yards go to men who touched the ball, by touches; the last bit of rounding lands on the busiest
+            const heat = ns.map(k => k * (0.75 + Math.random() * 0.5));
+            const sum = heat.reduce((x, y) => x + y, 0);
+            const ys = heat.map(h => (sum ? Math.round(yds * h / sum) : 0));
+            const busy = ns.indexOf(Math.max(...ns));
+            ys[busy] += yds - ys.reduce((x, y) => x + y, 0);
+            if (K) for (let i = 0; i < 6; i++) {
+                const hi = ys.indexOf(Math.max(...ys));
+                const lo = ys.indexOf(Math.min(...ys.filter((y, j) => ns[j] > 0)));
+                if (ys[hi] <= knownOne.yds || lo < 0 || lo === hi) break;
+                ys[lo] += ys[hi] - knownOne.yds; ys[hi] = knownOne.yds;
+            }
+            const td = ns.map(() => 0);
+            for (let k = 0; k < tds; k++) {
+                const w = ns.map((c, i) => (c > td[i] ? list[i].w : 0));
+                td[w.some(x => x > 0) ? pickWeighted(w) : busy]++;
+            }
+            list.forEach((x, i) => { if (ns[i] || ys[i] || td[i]) put(x.p, ns[i], ys[i], td[i]); });
+        };
+        // Rushing: the lead back, his backup, the quarterback, and a slot receiver on an end around
+        const rb2 = (dep.rb || []).find(p => !same(p, r.rb));
+        share([r.rb, rb2, QB, r.wr3], [0.62, 0.22, 0.13, 0.03], b.rushAtt, b.rush, Math.max(0, parts.td - passTD), known.rush, 'RB',
+            (p, n, y, d) => add(p, { rushAtt: n, rush: y, rushTD: d }));
+        // Receiving: WR1, WR2, SLOT, TE, RB and the odd catch by the backups
+        share([r.wr1, r.wr2, r.wr3, r.te, r.rb, (dep.te || [])[0], (dep.wr1 || [])[0]], [0.28, 0.2, 0.14, 0.18, 0.13, 0.04, 0.03], b.cmp, b.pass, passTD, known.rec, 'WR',
+            (p, n, y, d) => add(p, { recs: n, rec: y, recTD: d }));
+        // Kicking game
+        const kick = r.k || t.roster.k;
+        if (kick) add(kick, { fgm: parts.fg, fga: parts.fg + (Math.random() < 0.28 ? 1 : 0), xpm: parts.xp, xpa: parts.td });
+        const punt = r.p || t.roster.p;
+        const punts = clamp(Math.round(4.6 - pts / 14 + gauss()), 0, 9);
+        if (punt && punts) add(punt, { punts, puntYds: Math.round(punts * (46.5 + gauss() * 2.5)) });
+        // Defense: tackles, the other quarterback's sacks and interceptions
+        const dlSubs = (dep.dl || []).map(l => l[0]).filter(Boolean);
+        const defs = [...r.dl, ...r.lb, ...r.db, ...dlSubs];
+        const sackW = [3, 1.2, 1, 3, 1, 0.8, 1, 0.2, 0.2, 0.3, 0.3, ...dlSubs.map(() => 0.8)];
+        const intW = [0.3, 0.3, 0.3, 0.3, 0.6, 0.8, 0.6, 2, 2, 1.5, 2.2, ...dlSubs.map(() => 0.05)];
+        const tklW = [3, 3, 3, 3, 6, 8, 6, 4, 4, 4, 6, ...dlSubs.map(() => 1.3)];
+        const lines = defs.map(() => ({ tkl: 0, sacks: 0, defInt: 0 }));
+        for (let k = 0; k < o.sacked; k++) lines[pickWeighted(sackW)].sacks++;
+        for (let k = 0; k < o.int; k++) lines[pickWeighted(intW)].defInt++;
+        split(clamp(Math.round(o.cmp + o.rushAtt * 0.95 + gauss() * 4), 30, 85), tklW).forEach((n, i) => { lines[i].tkl = n; });
+        defs.forEach((p, i) => { if (lines[i].tkl < lines[i].sacks) lines[i].tkl = lines[i].sacks; add(p, lines[i]); });
+        return [...out.values()];
+    }
+    const topText = (lines) => {
+        const best = (f) => lines.filter(x => x.line[f] > 0).sort((x, y) => y.line[f] - x.line[f])[0];
+        const P = best('pass');
+        const R = best('rush');
+        const C = best('rec');
+        const n = (v) => v || 0;
+        return { pass: P ? `${P.info.nm} ${n(P.line.cmp)}/${n(P.line.att)}, ${P.line.pass} yds, ${n(P.line.passTD)} TD` : '', rush: R ? `${R.info.nm} ${n(R.line.rushAtt)}-${R.line.rush}, ${n(R.line.rushTD)} TD` : '',
+            rec: C ? `${C.info.nm} ${n(C.line.recs)}-${C.line.rec}, ${n(C.line.recTD)} TD` : '' };
+    };
+    // Player lines are kept as short strings ("GOFF|16|QB|a195b28c17") so a whole season still fits in the browser
+    const BOX_FIELDS = [...STAT_FIELDS, 'fgm', 'fga', 'xpm', 'xpa', 'punts', 'puntYds'];
+    const packLines = (lines) => lines.map(({ info, line }) => {
+        const code = BOX_FIELDS.map((f, i) => (line[f] ? String.fromCharCode(97 + i) + Math.round(line[f]) : '')).join('');
+        return code ? `${info.nm}|${info.no}|${info.pos || ''}|${code}` : '';
+    }).filter(Boolean).join(';');
+    const unpackLines = (str) => String(str || '').split(';').filter(Boolean).map((row) => {
+        const [nm, no, pos, code] = row.split('|');
+        const p = { nm, no, pos };
+        for (const f of BOX_FIELDS) p[f] = 0;
+        for (const m of String(code || '').matchAll(/([a-z])(-?\d+)/g)) { const f = BOX_FIELDS[m[1].charCodeAt(0) - 97]; if (f) p[f] = Number(m[2]); }
+        return p;
+    });
     // backfill: 'reg' or 'post' = rebuilding a box score for an older game (team stats only, players already counted)
     function recordSimStats(g, backfill) {
         skipPlayerStats = !!backfill || season.phase !== 'regular';
-        const sides = [[g.h, g.hs, g.a], [g.a, g.as, g.h]];
-        const ints = {};
-        const box = {};
-        for (const [abbr, pts] of sides) {
-            const r = healthyRoster(abbr);
-            const tds = Math.max(0, Math.round(pts / 7 * 0.82)); // ~2.5 TDs a game; the rest is field goals
-            const passTD = Math.round(tds * (0.55 + Math.random() * 0.15));
-            const rushTDs = tds - passTD;
-            const qbRushTD = rushTDs > 0 && Math.random() < 0.18 ? 1 : 0;
-            const rushTD = rushTDs - qbRushTD;
-            const att = clamp(Math.round(33 + gauss() * 5), 20, 50);
-            const cmp = Math.round(att * clamp(0.65 + gauss() * 0.06, 0.45, 0.82));
-            const passYds = Math.max(60, Math.round(cmp * (10.3 + gauss() * 1.6) + (pts - 21) * 2.5));
-            const int = poisson(0.6);
-            ints[abbr] = int;
-            const rushAtt = clamp(Math.round(25 + gauss() * 5), 12, 40);
-            const rushYds = Math.max(15, Math.round(rushAtt * (4.3 + gauss() * 0.9)));
-            const fum = poisson(0.45);
-            box[abbr] = { pass: passYds, rush: rushYds, att, cmp, rushAtt, tos: int + fum, sacked: 0,
-                fd: Math.max(5, Math.round((passYds + rushYds) / 17 + gauss() * 1.5)), top: {} };
-            addLine(abbr, r.qb, { pass: passYds, att, cmp, passTD, int, rush: Math.round(rushYds * 0.12), rushAtt: Math.round(rushAtt * 0.12), rushTD: qbRushTD });
-            // The lead back gets most of it; his backup takes his turns in the rotation
-            const dep = teamByAbbr(abbr).depth || {};
-            const rb2 = (dep.rb || [])[0];
-            const rbShare = rb2 ? 0.72 : 1;
-            const rb2TD = rb2 ? Array.from({ length: rushTD }, () => Math.random() < 0.25).filter(Boolean).length : 0;
-            addLine(abbr, r.rb, { rush: Math.round(rushYds * 0.72 * rbShare), rushAtt: Math.round(rushAtt * 0.7 * rbShare), rushTD: rushTD - rb2TD,
-                rec: 0, recs: 0 });
-            if (rb2) addLine(abbr, rb2, { rush: Math.round(rushYds * 0.72 * 0.28), rushAtt: Math.round(rushAtt * 0.7 * 0.28), rushTD: rb2TD });
-            // Receivers: WR1, WR2, SLOT, TE, RB
-            const tgt = [r.wr1, r.wr2, r.wr3, r.te, r.rb];
-            const w = [0.29, 0.21, 0.15, 0.19, 0.16];
-            const recs = split(cmp, w);
-            const yds = split(passYds, w.map((x, i) => x * (i === 4 ? 0.6 : 1) * (0.7 + Math.random() * 0.6)));
-            const rtd = new Array(5).fill(0);
-            for (let k = 0; k < passTD; k++) rtd[pickWeighted([0.32, 0.22, 0.12, 0.24, 0.1])]++;
-            tgt.forEach((p, i) => {
-                const line = { rec: yds[i], recs: recs[i], recTD: rtd[i] };
-                if (p === r.rb) { if (!skipPlayerStats) { const rp = seasonPlayer(abbr, p); rp.rec += line.rec; rp.recs += line.recs; rp.recTD += line.recTD; } }
-                else addLine(abbr, p, line);
-            });
-            const bestRec = yds.indexOf(Math.max(...yds));
-            box[abbr].top = { pass: `${r.qb.nm} ${cmp}/${att}, ${passYds} yds, ${passTD} TD`, rush: `${r.rb.nm} ${Math.round(rushAtt * 0.7 * rbShare)}-${Math.round(rushYds * 0.72 * rbShare)}, ${rushTD - rb2TD} TD`,
-                rec: tgt[bestRec] ? `${tgt[bestRec].nm} ${recs[bestRec]}-${yds[bestRec]}, ${rtd[bestRec]} TD` : '' };
-        }
-        // Defense: sacks, interceptions (the other team's INTs thrown) and tackles
-        for (const [abbr, , opp] of sides) {
-            const r = healthyRoster(abbr);
-            // Rotating defensive linemen (the first backup at each spot) get their share too
-            const dlSubs = ((teamByAbbr(abbr).depth || {}).dl || []).map(l => l[0]).filter(Boolean);
-            const defs = [...r.dl, ...r.lb, ...r.db, ...dlSubs];
-            const sackW = [3, 1.2, 1, 3, 1, 0.8, 1, 0.2, 0.2, 0.3, 0.3, ...dlSubs.map(() => 0.8)];
-            const tklW = [3, 3, 3, 3, 6, 8, 6, 4, 4, 4, 6, ...dlSubs.map(() => 1.3)];
-            const lines = defs.map(() => ({ tkl: 0, sacks: 0, defInt: 0 }));
-            const sacks = poisson(2.4);
-            if (box[opp]) box[opp].sacked = sacks;
-            for (let k = 0; k < sacks; k++) lines[pickWeighted(sackW)].sacks++;
-            for (let k = 0; k < (ints[opp] || 0); k++) lines[pickWeighted([0.3, 0.3, 0.3, 0.3, 0.6, 0.8, 0.6, 2, 2, 1.5, 2.2, ...dlSubs.map(() => 0.05)])].defInt++;
-            split(clamp(Math.round(58 + gauss() * 8), 40, 80), tklW).forEach((n, i) => { lines[i].tkl = n; });
-            defs.forEach((p, i) => addLine(abbr, p, lines[i]));
+        const box = { [g.h]: simTeamLine(g.hs), [g.a]: simTeamLine(g.as) };
+        for (const [abbr, pts, opp] of [[g.h, g.hs, g.a], [g.a, g.as, g.h]]) {
+            const lines = simPlayerLines(abbr, pts, box[abbr], box[opp]);
+            for (const { info, line } of lines) if (STAT_FIELDS.some(f => f in line)) addLine(abbr, info, line);
+            box[abbr].top = topText(lines);
+            box[abbr].players = packLines(lines);
         }
         skipPlayerStats = false;
+        if (backfill) g.linesEst = true;
         recordGameBox(g, box, backfill ? backfill === 'reg' : undefined);
+    }
+    // Games whose box score was saved before player lines were kept: fill them in around the team totals and
+    // top performers already on record
+    function backfillPlayers(g) {
+        const box = g.box;
+        if (!box || !box[g.h] || !box[g.a] || box[g.h].players !== undefined) return false;
+        for (const abbr of [g.h, g.a]) if (box[abbr].int === undefined) box[abbr].int = Math.min(box[abbr].tos, Math.round(box[abbr].tos * 0.6));
+        for (const [abbr, pts, opp] of [[g.h, g.hs, g.a], [g.a, g.as, g.h]]) box[abbr].players = packLines(simPlayerLines(abbr, pts, box[abbr], box[opp], parseTop(box[abbr].top)));
+        g.linesEst = true;
+        return true;
     }
     // A game the user played: the engine's real team lines and top performers
     function recordPlayedBox(g) {
@@ -8069,12 +8282,9 @@
             const t = sideTeam(side);
             const s = stats[side];
             const mine = Object.values(stats.leaders).filter(l => l.abbr === t.abbr);
-            const best = (f) => mine.filter(l => l[f] > 0).sort((a, b) => b[f] - a[f])[0];
-            const P = best('pass');
-            const R = best('rush');
-            const C = best('rec');
+            const lines = mine.map(l => ({ info: l, line: l }));
             box[t.abbr] = { pass: s.passYds, rush: s.rushYds, att: s.att, cmp: s.comp, rushAtt: mine.reduce((a, l) => a + (l.rushAtt || 0), 0), tos: s.tos, sacked: s.sacks, fd: s.firstDowns,
-                top: { pass: P ? `${P.nm} ${P.cmp}/${P.att}, ${P.pass} yds, ${P.passTD} TD` : '', rush: R ? `${R.nm} ${R.rushAtt}-${R.rush}, ${R.rushTD} TD` : '', rec: C ? `${C.nm} ${C.recs}-${C.rec}, ${C.recTD} TD` : '' } };
+                int: mine.reduce((a, l) => a + l.int, 0), top: topText(lines), players: packLines(lines) };
         }
         g.boxText = boxScoreText();
         recordGameBox(g, box);
@@ -8085,13 +8295,15 @@
         if (!season || !season.weeks) return false;
         let added = 0;
         season.weeks.forEach((wk) => wk.forEach((g) => {
-            if (g.hs === null || g.box) return;
+            if (g.hs === null) return;
+            if (g.box) { if (backfillPlayers(g)) added++; return; }
             recordSimStats(g, 'reg');
             if (g.played) g.boxEst = true;
             added++;
         }));
         if (season.playoffs) season.playoffs.rounds.forEach((rd) => rd.forEach((g) => {
-            if (g.hs === null || g.box) return;
+            if (g.hs === null) return;
+            if (g.box) { if (backfillPlayers(g)) added++; return; }
             recordSimStats(g, 'post');
             if (g.played) g.boxEst = true;
             added++;
@@ -8099,9 +8311,9 @@
         if (added && season.lastResults) {
             const all = season.weeks.flat().concat(season.playoffs ? season.playoffs.rounds.flat() : []);
             for (const r of season.lastResults) {
-                if (r.box) continue;
+                if (r.box && r.box[r.h] && r.box[r.h].players !== undefined) continue;
                 const g = all.find(x => x.h === r.h && x.a === r.a && x.hs === r.hs && x.as === r.as);
-                if (g) { r.box = g.box; r.boxEst = g.boxEst; }
+                if (g) { r.box = g.box; r.boxEst = g.boxEst; r.linesEst = g.linesEst; }
             }
         }
         return added > 0;
@@ -8262,6 +8474,56 @@
         box.appendChild(scroller);
         seasonContent.appendChild(box);
     }
+    // Every player's stats for a game, the two teams side by side (stacked on a phone)
+    const BOX_TABLES = [
+        ['PASSING', (p) => p.att, 'pass', [['C/A', p => `${p.cmp}/${p.att}`], ['YDS', p => p.pass], ['AVG', p => (p.pass / Math.max(1, p.att)).toFixed(1)], ['TD', p => p.passTD], ['INT', p => p.int]]],
+        ['RUSHING', (p) => p.rushAtt || p.rush, 'rush', [['ATT', p => p.rushAtt], ['YDS', p => p.rush], ['AVG', p => (p.rush / Math.max(1, p.rushAtt)).toFixed(1)], ['TD', p => p.rushTD]]],
+        ['RECEIVING', (p) => p.recs || p.rec, 'rec', [['REC', p => p.recs], ['YDS', p => p.rec], ['AVG', p => (p.rec / Math.max(1, p.recs)).toFixed(1)], ['TD', p => p.recTD]]],
+        ['DEFENSE', (p) => p.tkl || p.sacks || p.defInt, 'tkl', [['TKL', p => p.tkl], ['SACK', p => p.sacks], ['INT', p => p.defInt]]],
+        ['KICKING', (p) => p.fga || p.xpa, 'fgm', [['FG', p => `${p.fgm}/${p.fga}`], ['XP', p => `${p.xpm}/${p.xpa}`], ['PTS', p => p.fgm * 3 + p.xpm]]],
+        ['PUNTING', (p) => p.punts, 'punts', [['NO', p => p.punts], ['YDS', p => p.puntYds], ['AVG', p => (p.puntYds / Math.max(1, p.punts)).toFixed(1)]]]
+    ];
+    function playerTables(teams) {
+        const grid = el('div', 'box-players');
+        for (const [abbr, players] of teams) {
+            const col = el('div', 'box-col');
+            const h = el('div', 'box-team');
+            h.appendChild(badgeImg(teamByAbbr(abbr), 18, 'chip-badge'));
+            h.appendChild(el('span', 'box-abbr', teamByAbbr(abbr).name));
+            col.appendChild(h);
+            for (const [title, has, sortBy, cols] of BOX_TABLES) {
+                const rows = players.filter(has).sort((x, y) => y[sortBy] - x[sortBy]);
+                if (!rows.length) continue;
+                const t = el('table', 'stat-table');
+                const hr = el('tr');
+                hr.appendChild(el('th', 'stat-name', title));
+                cols.forEach(([c]) => hr.appendChild(el('th', '', c)));
+                t.appendChild(hr);
+                for (const p of rows) {
+                    const tr = el('tr');
+                    tr.appendChild(el('td', 'stat-name', `${p.no ? '#' + p.no + ' ' : ''}${p.nm}${p.pos ? ' · ' + p.pos : ''}`));
+                    cols.forEach(([, fn]) => tr.appendChild(el('td', '', String(fn(p)))));
+                    t.appendChild(tr);
+                }
+                col.appendChild(t);
+            }
+            grid.appendChild(col);
+        }
+        return grid;
+    }
+    // The same tables under the final score of a quick game
+    function showFinalBox(show) {
+        const holder = $('final-box');
+        holder.textContent = '';
+        holder.classList.toggle('hidden', !show);
+        if (!show) return;
+        const btn = el('button', 'season-btn', 'SHOW FULL BOX SCORE');
+        const tables = playerTables([aiTeam, userTeam].map(t => [t.abbr, Object.values(stats.leaders).filter(l => l.abbr === t.abbr)]));
+        tables.classList.add('hidden');
+        btn.addEventListener('click', () => { btn.textContent = tables.classList.toggle('hidden') ? 'SHOW FULL BOX SCORE' : 'HIDE FULL BOX SCORE'; });
+        holder.appendChild(btn);
+        holder.appendChild(tables);
+    }
     // One game's box score: both teams' lines and top performers (the full engine line for games you played)
     function boxDetail(g) {
         const d = el('div', 'box-detail');
@@ -8277,6 +8539,10 @@
             row.appendChild(el('span', 'box-line', `${b.pass + b.rush} YDS (${b.pass} PASS, ${b.rush} RUSH) • ${b.cmp}/${b.att} • ${b.rushAtt} RUSHES • ${b.fd} 1ST DOWNS • ${b.tos} TO • SACKED ${b.sacked}x`));
             d.appendChild(row);
             if (b.top) d.appendChild(el('div', 'box-top', [b.top.pass && `PASS: ${b.top.pass}`, b.top.rush && `RUSH: ${b.top.rush}`, b.top.rec && `REC: ${b.top.rec}`].filter(Boolean).join(' • ')));
+        }
+        if (g.box[g.a].players || g.box[g.h].players) {
+            if (g.linesEst && !g.boxEst) d.appendChild(el('div', 'box-top', 'Player lines are estimated to fit the team totals (this game was played before they were kept).'));
+            d.appendChild(playerTables([g.a, g.h].map(abbr => [abbr, unpackLines(g.box[abbr].players)])));
         }
         return d;
     }
@@ -8313,6 +8579,8 @@
                     td.appendChild(boxDetail(g));
                     if (g.boxText) td.firstChild.appendChild(el('pre', 'box-full', g.boxText));
                 }
+                // The log is wider than a phone; keep the box score as wide as the screen instead
+                td.firstChild.style.width = `${Math.max(240, scroller.clientWidth - 14)}px`;
                 detailRow.classList.toggle('hidden');
             });
             t.appendChild(tr);
@@ -9054,7 +9322,7 @@
     }
 
     function drawBallInFlight() {
-        if (!['air', 'kick', 'loose', 'tee'].includes(ball.state)) return;
+        if (!['air', 'kick', 'loose', 'tee', 'pitch'].includes(ball.state)) return;
         const gx = getScreenX(ball.x);
         const gy = getScreenY(ball.y);
         const s = ppy;
@@ -9120,8 +9388,8 @@
         if (localOnOffense()) {
             const play = selectedOffPlay;
             ctx.setLineDash([ppy * 0.4, ppy * 0.3]);
-            if (play.type === 'RUN' && play.rbPath) {
-                const rbE = offense[6];
+            if (play.rbPath) {
+                const rbE = offense[play.carrier || 6];
                 const pts = rbPathPoints(play, ballSpotX, lineOfScrimmage);
                 ctx.strokeStyle = '#fb923c';
                 ctx.beginPath();
@@ -9344,7 +9612,7 @@
     //  STATE SYNC (host -> guest)
     // =====================================================================================
     const r2 = (v) => Math.round(v * 100) / 100;
-    const BALL_STATES = ['held', 'air', 'kick', 'loose', 'tee', 'dead'];
+    const BALL_STATES = ['held', 'air', 'kick', 'loose', 'tee', 'dead', 'pitch'];
     const BALL_KINDS = ['', 'pass', 'kickoff', 'punt', 'fg', 'snap', 'puntwait', 'fgwait', 'puntblocked'];
 
     function packEnt(e) {
